@@ -300,6 +300,13 @@ export async function publishDocument(payload: PublishDocumentPayload) {
     if (error) throw new Error(`Failed to save and publish document: ${error.message}`)
     if (!documentId) throw new Error('Document publishing returned no document ID')
 
+    revalidatePath('/admin')
+    revalidatePath('/admin/documents')
+    revalidatePath('/student', 'layout')
+    revalidatePath('/student')
+    revalidatePath('/student/notices')
+    revalidatePath('/student/calendar')
+
     return { success: true, documentId }
   } catch (error: unknown) {
     console.error('Error in publishDocument:', error)
@@ -523,8 +530,9 @@ export async function updateDocumentBundle(
     if (!documentId) throw new Error('Document bundle update returned no document ID')
 
     revalidatePath('/admin')
+    revalidatePath('/admin/documents')
     revalidatePath('/admin/completions')
-    revalidatePath('/student')
+    revalidatePath('/student', 'layout')
     revalidatePath('/student/calendar')
     revalidatePath('/student/notices')
     revalidatePath(`/student/notices/${validated.id}`)
@@ -535,6 +543,49 @@ export async function updateDocumentBundle(
     return { success: true }
   } catch (error: unknown) {
     console.error('Error in updateDocumentBundle:', error)
+    return { success: false, error: getErrorMessage(error) }
+  }
+}
+
+export async function getAdminDocumentSignedUrl(
+  documentId: string,
+): Promise<{ success: boolean; signedUrl?: string; error?: string }> {
+  try {
+    const auth = await verifyAdminAction()
+    if (!auth.authorized || !auth.admin) {
+      return { success: false, error: auth.error || '403 Forbidden: Admin privileges required' }
+    }
+
+    const trimmedId = documentId?.trim()
+    if (!trimmedId || !UUID_PATTERN.test(trimmedId)) {
+      return { success: false, error: 'A valid document ID is required' }
+    }
+
+    const { data: doc, error } = await auth.supabase
+      .from('documents')
+      .select('id, storage_bucket, storage_path')
+      .eq('id', trimmedId)
+      .maybeSingle()
+
+    if (error || !doc) {
+      return { success: false, error: error?.message || 'Document not found' }
+    }
+    if (doc.storage_bucket !== INSTITUTIONAL_BUCKET) {
+      return { success: false, error: 'Document uses an unexpected storage bucket' }
+    }
+
+    const signedUrl = await getInstitutionalSignedUrl(
+      auth.supabase,
+      doc.storage_path,
+      SIGNED_URL_TTL_SECONDS,
+    )
+    if (!signedUrl) {
+      return { success: false, error: 'Failed to generate preview signed URL' }
+    }
+
+    return { success: true, signedUrl }
+  } catch (error: unknown) {
+    console.error('Error generating admin document preview URL:', error)
     return { success: false, error: getErrorMessage(error) }
   }
 }
@@ -574,6 +625,18 @@ export async function toggleDocumentLifecycle(id: string, action: 'publish' | 'd
 
     if (error) throw new Error(error.message)
     if (!document) throw new Error('Document not found or lifecycle transition is not allowed')
+
+    revalidatePath('/admin')
+    revalidatePath('/admin/documents')
+    revalidatePath('/admin/completions')
+    revalidatePath('/student', 'layout')
+    revalidatePath('/student')
+    revalidatePath('/student/notices')
+    revalidatePath(`/student/notices/${id}`)
+    revalidatePath('/student/archive')
+    revalidatePath('/student/attention')
+    revalidatePath('/student/calendar')
+    revalidatePath('/student/study')
 
     return { success: true }
   } catch (error: unknown) {
@@ -641,6 +704,17 @@ export async function deletePublishedDocument(id: string) {
     if (storageError) {
       throw new Error(`Document was deleted, but its PDF cleanup failed: ${storageError.message}`)
     }
+
+    revalidatePath('/admin')
+    revalidatePath('/admin/documents')
+    revalidatePath('/admin/completions')
+    revalidatePath('/student', 'layout')
+    revalidatePath('/student')
+    revalidatePath('/student/notices')
+    revalidatePath('/student/calendar')
+    revalidatePath('/student/attention')
+    revalidatePath('/student/archive')
+    revalidatePath('/student/study')
 
     return { success: true }
   } catch (error: unknown) {

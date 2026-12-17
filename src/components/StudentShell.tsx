@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useState, useEffect } from 'react'
 import { StudentSidebarNav } from './StudentSidebarNav'
 import { BrandLogo } from './BrandLogo'
@@ -8,6 +9,7 @@ interface StudentShellProps {
   userName?: string
   userEmail: string
   userDepartment: string
+  attentionCount?: number
   signOutAction: () => Promise<void>
   children: React.ReactNode
 }
@@ -16,6 +18,7 @@ export function StudentShell({
   userName,
   userEmail,
   userDepartment,
+  attentionCount = 0,
   signOutAction,
   children,
 }: StudentShellProps) {
@@ -45,11 +48,14 @@ export function StudentShell({
               href="/student" 
             />
           </div>
-          <StudentSidebarNav />
+          <StudentSidebarNav attentionCount={attentionCount} />
         </div>
 
         <div className="p-4 border-t border-[#dfe7e3]">
-          <div className="mb-3 px-3 space-y-0.5">
+          <Link
+            href="/student/profile"
+            className="block mb-3 px-3 py-1.5 rounded-lg hover:bg-[#edf6f3] transition-colors space-y-0.5"
+          >
             <p className="text-sm font-semibold text-gray-900 truncate" title={primaryLabel}>
               {primaryLabel}
             </p>
@@ -59,7 +65,7 @@ export function StudentShell({
               </p>
             )}
             <p className="text-xs font-medium text-[#176b61] truncate">{userDepartment}</p>
-          </div>
+          </Link>
           <form action={signOutAction}>
             <button
               type="submit"
@@ -105,11 +111,18 @@ export function StudentShell({
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              <StudentSidebarNav onItemClick={() => setMobileMenuOpen(false)} />
+              <StudentSidebarNav
+                onItemClick={() => setMobileMenuOpen(false)}
+                attentionCount={attentionCount}
+              />
             </div>
 
             <div className="p-4 border-t border-[#dfe7e3]">
-              <div className="mb-3 px-3 space-y-0.5">
+              <Link
+                href="/student/profile"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block mb-3 px-3 py-1.5 rounded-lg hover:bg-[#edf6f3] transition-colors space-y-0.5"
+              >
                 <p className="text-sm font-semibold text-gray-900 truncate" title={primaryLabel}>
                   {primaryLabel}
                 </p>
@@ -119,7 +132,7 @@ export function StudentShell({
                   </p>
                 )}
                 <p className="text-xs font-medium text-[#176b61] truncate">{userDepartment}</p>
-              </div>
+              </Link>
               <form action={signOutAction}>
                 <button
                   type="submit"

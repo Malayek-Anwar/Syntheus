@@ -2,8 +2,6 @@ import Link from 'next/link'
 import { verifyAdminAction } from '@/utils/auth'
 import { redirect } from 'next/navigation'
 import { AdminUploadForm } from '@/components/AdminUploadForm'
-import { AdminDocumentDirectory } from '@/components/AdminDocumentDirectory'
-import { AdminStudentDirectory } from '@/components/AdminStudentDirectory'
 import type { Student } from '@/types/database'
 
 export default async function AdminDashboard() {
@@ -14,23 +12,21 @@ export default async function AdminDashboard() {
 
   const { supabase } = auth
 
-  // Concurrently fetch documents, students, and completion records
+  // Concurrently fetch overview counts across documents, students, and completion records
   const [docsRes, studentsRes, completionsRes] = await Promise.all([
     supabase
       .from('documents')
-      .select('id, title, description, category, status, tracks_completion, target_departments, target_semesters, target_sections, expires_at, created_at')
-      .order('created_at', { ascending: false }),
+      .select('id, status, tracks_completion, expires_at'),
     supabase
       .from('students')
-      .select('*')
-      .order('created_at', { ascending: false }),
+      .select('id, account_status'),
     supabase
       .from('document_completions')
       .select('id, verified_at, verified_by'),
   ])
 
   const documents = docsRes.data ?? []
-  const students = (studentsRes.data as Student[]) ?? []
+  const students = (studentsRes.data as Pick<Student, 'id' | 'account_status'>[]) ?? []
   const completions = completionsRes.data ?? []
   const now = new Date()
 
@@ -53,6 +49,7 @@ export default async function AdminDashboard() {
   }
 
   const pendingStudentsCount = students.filter((s) => s.account_status === 'pending').length
+  const activeStudentsCount = students.filter((s) => s.account_status === 'active').length
   const pendingCompletionsCount = completions.filter((c) => !c.verified_at && !c.verified_by).length
   const verifiedCompletionsCount = completions.length - pendingCompletionsCount
 
@@ -63,7 +60,7 @@ export default async function AdminDashboard() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">Admin Dashboard</h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            Publish institutional documents, extract structured events, and verify student registrations.
+            Publish institutional documents, extract structured events, and coordinate campus verification.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -76,9 +73,12 @@ export default async function AdminDashboard() {
             </Link>
           )}
           {pendingStudentsCount > 0 && (
-            <span className="inline-flex items-center text-xs font-bold text-amber-800 bg-amber-50 px-3 py-1.5 rounded-full border border-amber-300">
+            <Link
+              href="/admin/students"
+              className="inline-flex items-center text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-3 py-1.5 rounded-full border border-amber-300 transition-colors"
+            >
               ⏳ {pendingStudentsCount} Pending Approvals
-            </span>
+            </Link>
           )}
           <span className="inline-flex items-center text-xs font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full border border-gray-200">
             Administrator
@@ -87,74 +87,107 @@ export default async function AdminDashboard() {
       </div>
 
       {/* Quick Stats Cards */}
-      <section className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-xl border border-[#dfe7e3] p-5 space-y-1 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Live Documents</p>
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Link
+          href="/admin/documents"
+          className="bg-white rounded-xl border border-[#dfe7e3] hover:border-[#176b61]/40 p-4 sm:p-5 space-y-1 shadow-xs transition-all block min-w-0"
+        >
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate">
+            Live Documents
+          </p>
           <p className="text-3xl font-extrabold text-[#176b61] tracking-tight">{liveCount}</p>
           <p className="text-[11px] text-slate-400">Targeted to students</p>
-        </div>
+        </Link>
 
-        <div className="bg-white rounded-xl border border-[#dfe7e3] p-5 space-y-1 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Drafts</p>
+        <Link
+          href="/admin/documents"
+          className="bg-white rounded-xl border border-[#dfe7e3] hover:border-amber-300 p-4 sm:p-5 space-y-1 shadow-xs transition-all block min-w-0"
+        >
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate">
+            Drafts
+          </p>
           <p className="text-3xl font-extrabold text-amber-700 tracking-tight">{draftCount}</p>
           <p className="text-[11px] text-slate-400">Hidden from students</p>
-        </div>
+        </Link>
 
-        <div className="bg-white rounded-xl border border-[#dfe7e3] p-5 space-y-1 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Pending Students</p>
+        <Link
+          href="/admin/students"
+          className="bg-white rounded-xl border border-[#dfe7e3] hover:border-amber-300 p-4 sm:p-5 space-y-1 shadow-xs transition-all block min-w-0"
+        >
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate">
+            Pending Students
+          </p>
           <p className="text-3xl font-extrabold text-amber-600 tracking-tight">{pendingStudentsCount}</p>
-          <p className="text-[11px] text-slate-400">Requires verification</p>
-        </div>
+          <p className="text-[11px] text-slate-400">{activeStudentsCount} active verified</p>
+        </Link>
 
-        <div className="bg-white rounded-xl border border-[#dfe7e3] p-5 space-y-1 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Archived</p>
+        <Link
+          href="/admin/documents"
+          className="bg-white rounded-xl border border-[#dfe7e3] hover:border-slate-300 p-4 sm:p-5 space-y-1 shadow-xs transition-all block min-w-0"
+        >
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate">
+            Archived
+          </p>
           <p className="text-3xl font-extrabold text-slate-700 tracking-tight">{archivedCount}</p>
           <p className="text-[11px] text-slate-400">Historical records</p>
-        </div>
-      </section>
-
-      {/* Completion Verification Summary Link */}
-      <section className="rounded-xl border border-[#cce5df] bg-[#f4faf8] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span>✅</span>
-            <span>Completion Verification Queue</span>
-          </h2>
-          <p className="text-xs text-slate-600">
-            <strong className="text-amber-700">{pendingCompletionsCount} pending</strong> ·{' '}
-            <strong className="text-[#176b61]">{verifiedCompletionsCount} verified</strong> across{' '}
-            {completionTrackingCount} tracked {completionTrackingCount === 1 ? 'circular' : 'circulars'}
-          </p>
-        </div>
-        <Link
-          href="/admin/completions"
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#176b61] hover:bg-[#12564f] text-white text-xs font-semibold rounded-full shadow-2xs transition-colors flex-shrink-0"
-        >
-          <span>Review Completions</span>
-          <span>→</span>
         </Link>
       </section>
 
-      {/* 1. Student Verification Section */}
-      <section className="space-y-4 pt-4 border-t border-gray-200">
-        <AdminStudentDirectory students={students} />
+      {/* Workspace Quick Links */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
+        <Link
+          href="/admin/students"
+          className="rounded-xl border border-[#dfe7e3] bg-white hover:border-[#176b61]/40 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-2xs transition-all min-w-0"
+        >
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-sm font-bold text-slate-900">🎓 Student Roster</h2>
+            <p className="text-xs text-slate-500">
+              {pendingStudentsCount} pending · {activeStudentsCount} active verified
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#176b61] self-start">Manage Roster →</span>
+        </Link>
+
+        <Link
+          href="/admin/documents"
+          className="rounded-xl border border-[#dfe7e3] bg-white hover:border-[#176b61]/40 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-2xs transition-all min-w-0"
+        >
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-sm font-bold text-slate-900">📄 Document Directory</h2>
+            <p className="text-xs text-slate-500">
+              {documents.length} total circulars &amp; schedules
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#176b61] self-start">Browse Directory →</span>
+        </Link>
+
+        <Link
+          href="/admin/completions"
+          className="rounded-xl border border-[#cce5df] bg-[#f4faf8] hover:bg-[#edf6f3] p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-2xs transition-all min-w-0"
+        >
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-sm font-bold text-slate-900">✅ Completion Verification</h2>
+            <p className="text-xs text-slate-600">
+              <strong className="text-amber-700">{pendingCompletionsCount} pending</strong> ·{' '}
+              <strong className="text-[#176b61]">{verifiedCompletionsCount} verified</strong> ({completionTrackingCount} tracked)
+            </p>
+          </div>
+          <span className="text-xs font-bold text-[#176b61] self-start">
+            Review Completions →
+          </span>
+        </Link>
       </section>
 
-      {/* 2. Upload Studio Section */}
+      {/* Institutional Document Publishing Studio */}
       <section className="space-y-4 pt-4 border-t border-gray-200">
         <div>
           <h2 className="text-xl font-bold text-gray-900 tracking-tight">Institutional Document Publishing Studio</h2>
           <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            Upload institutional PDFs across Institute and Study categories. AI suggests metadata, targeting, and candidate events.
+            Upload institutional PDFs across Institute and Study categories. Review, edit, and publish metadata, calendar events, and timetables.
           </p>
         </div>
 
         <AdminUploadForm />
-      </section>
-
-      {/* 3. Document Directory with Full Lifecycle & Search */}
-      <section className="space-y-4 pt-4 border-t border-gray-200">
-        <AdminDocumentDirectory documents={documents} />
       </section>
     </div>
   )

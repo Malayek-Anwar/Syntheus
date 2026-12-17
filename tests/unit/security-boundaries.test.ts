@@ -66,6 +66,8 @@ describe('static security and integrity invariants', () => {
       path.join(SRC_ROOT, 'app', 'admin', 'actions.ts'),
       path.join(SRC_ROOT, 'app', 'admin', 'students', 'actions.ts'),
       path.join(SRC_ROOT, 'app', 'admin', 'page.tsx'),
+      path.join(SRC_ROOT, 'app', 'admin', 'students', 'page.tsx'),
+      path.join(SRC_ROOT, 'app', 'admin', 'documents', 'page.tsx'),
       path.join(SRC_ROOT, 'app', 'admin', 'completions', 'page.tsx'),
     ]
     for (const filePath of adminFiles) {
@@ -76,6 +78,8 @@ describe('static security and integrity invariants', () => {
       path.join(SRC_ROOT, 'app', 'student', 'attention', 'actions.ts'),
       path.join(SRC_ROOT, 'app', 'student', 'chat', 'actions.ts'),
       path.join(SRC_ROOT, 'app', 'student', 'my-documents', 'actions.ts'),
+      path.join(SRC_ROOT, 'app', 'student', 'profile', 'actions.ts'),
+      path.join(SRC_ROOT, 'app', 'student', 'profile', 'page.tsx'),
       path.join(SRC_ROOT, 'app', 'api', 'chat', 'route.ts'),
     ]
     for (const filePath of studentActionFiles) {

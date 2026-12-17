@@ -6,14 +6,23 @@ import {
   publishDocument,
   discardProcessingDocument,
   type ExtractedData,
-  type CandidateEvent,
-  type CandidateTimetable,
 } from '@/app/admin/actions'
 import { useRouter } from 'next/navigation'
 import { getErrorMessage } from '@/utils/errors'
 import type { DocumentCategory } from '@/types/database'
 import { ALL_DOCUMENT_CATEGORIES, CATEGORY_META } from '@/utils/constants'
-import { formatInstitutionalDate } from '@/utils/deadlines'
+import {
+  createEmptyEventDraft,
+  createEmptyTimetableDraft,
+  serializeEventDrafts,
+  serializeTimetableDraft,
+  toEventDraft,
+  toTimetableDraft,
+  type EventDraft,
+  type TimetableDraft,
+} from '@/lib/documents/bundle-editor'
+import { DocumentEventsEditor } from './DocumentEventsEditor'
+import { DocumentTimetableEditor } from './DocumentTimetableEditor'
 
 const ALL_DEPTS = ['CSE', 'ECE', 'ME', 'CE', 'IT']
 const ALL_SEMS = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -30,8 +39,8 @@ export function AdminUploadForm() {
   const [selectedDepts, setSelectedDepts] = useState<string[]>(['All'])
   const [selectedSems, setSelectedSems] = useState<number[]>([])
   const [selectedSections, setSelectedSections] = useState<string>('')
-  const [candidateEvents, setCandidateEvents] = useState<CandidateEvent[]>([])
-  const [candidateTimetable, setCandidateTimetable] = useState<CandidateTimetable | null>(null)
+  const [candidateEvents, setCandidateEvents] = useState<EventDraft[]>([])
+  const [candidateTimetable, setCandidateTimetable] = useState<TimetableDraft | null>(null)
   const [approveCandidateEvents, setApproveCandidateEvents] = useState(false)
   const [approveCandidateTimetable, setApproveCandidateTimetable] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
@@ -78,8 +87,8 @@ export function AdminUploadForm() {
       )
       setSelectedSems(result.data.target_semesters || [])
       setSelectedSections(result.data.target_sections?.join(', ') || '')
-      setCandidateEvents(result.data.candidate_events || [])
-      setCandidateTimetable(result.data.candidate_timetable || null)
+      setCandidateEvents((result.data.candidate_events || []).map(toEventDraft))
+      setCandidateTimetable(toTimetableDraft(result.data.candidate_timetable))
       setApproveCandidateEvents(false)
       setApproveCandidateTimetable(false)
     } catch (err) {
@@ -146,6 +155,22 @@ export function AdminUploadForm() {
         ? (rawExpiresAt.trim() || null)
         : (extractedData.expires_at || null)
 
+      const serializedEvents = approveCandidateEvents
+        ? serializeEventDrafts(candidateEvents)
+        : { ok: true as const, value: [] }
+      if (!serializedEvents.ok) {
+        setError(serializedEvents.error)
+        return
+      }
+
+      const serializedTimetable = approveCandidateTimetable
+        ? serializeTimetableDraft(candidateTimetable)
+        : { ok: true as const, value: null }
+      if (!serializedTimetable.ok) {
+        setError(serializedTimetable.error)
+        return
+      }
+
       const result = await publishDocument({
         documentId: extractedData.documentId,
         title: resolvedTitle,
@@ -156,8 +181,8 @@ export function AdminUploadForm() {
         target_semesters: targetSems,
         target_sections: targetSecs,
         expires_at: resolvedExpiresAt,
-        candidate_events: approveCandidateEvents ? candidateEvents : [],
-        candidate_timetable: approveCandidateTimetable ? candidateTimetable : null,
+        candidate_events: serializedEvents.value,
+        candidate_timetable: serializedTimetable.value,
         isDraft,
       })
 
@@ -370,72 +395,124 @@ export function AdminUploadForm() {
             </div>
           </div>
 
-          {/* Row 5: Candidate Academic Events Preview */}
-          {candidateEvents.length > 0 && (
-            <div className="p-3 rounded-lg border border-gray-200 bg-gray-50/60 space-y-2">
-              <div className="flex items-center justify-between">
+          {/* Row 5: Editable Candidate Academic Events */}
+          <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/60 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-gray-800">
-                  📅 Extracted Academic Events ({candidateEvents.length})
+                  📅 Academic Events ({candidateEvents.length})
                 </span>
-                <label className="flex items-center gap-1.5 text-[10px] text-gray-600">
-                  <input
-                    type="checkbox"
-                    checked={approveCandidateEvents}
-                    onChange={(e) => setApproveCandidateEvents(e.target.checked)}
-                  />
-                  Approve and add to Calendar
-                </label>
+                <span className="text-[10px] text-gray-500">
+                  {approveCandidateEvents ? 'Will be published to Calendar' : 'Optional — review or add manually'}
+                </span>
               </div>
-              <div className="space-y-1.5">
+              <div className="flex items-center gap-3">
+                {candidateEvents.length === 0 && !approveCandidateEvents && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCandidateEvents([createEmptyEventDraft()])
+                      setApproveCandidateEvents(true)
+                    }}
+                    className="px-3 py-1 bg-[#edf6f3] hover:bg-[#dceee9] text-[#176b61] border border-[#cce5df] rounded-full text-[11px] font-semibold cursor-pointer"
+                  >
+                    + Add Manual Event
+                  </button>
+                )}
+                {candidateEvents.length > 0 && (
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={approveCandidateEvents}
+                      onChange={(e) => setApproveCandidateEvents(e.target.checked)}
+                      className="w-3.5 h-3.5 text-[#176b61] rounded border-gray-300"
+                    />
+                    Approve &amp; include events
+                  </label>
+                )}
+              </div>
+            </div>
+
+            {approveCandidateEvents ? (
+              <div className="pt-1">
+                <DocumentEventsEditor
+                  events={candidateEvents}
+                  onChange={setCandidateEvents}
+                  disabled={isLoading}
+                  description="Review, edit, or add calendar milestones before publishing."
+                />
+              </div>
+            ) : candidateEvents.length > 0 ? (
+              <div className="space-y-1.5 opacity-80">
                 {candidateEvents.map((ev, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-2 rounded bg-white border border-gray-200 text-xs">
-                    <div>
-                      <span className="font-semibold text-gray-900">{ev.title}</span>
+                  <div key={ev.clientKey} className="flex items-center justify-between p-2 rounded bg-white border border-gray-200 text-xs">
+                    <div className="min-w-0 pr-2 truncate">
+                      <span className="font-semibold text-gray-900">{ev.title || `Event #${idx + 1}`}</span>
                       <span className="ml-2 text-[10px] uppercase font-bold text-[#176b61] px-1.5 py-0.5 rounded bg-[#edf6f3]">
                         {ev.event_type}
                       </span>
                     </div>
-                    <span className="text-gray-500 font-mono text-[11px]">
-                      {formatInstitutionalDate(ev.starts_at, { year: 'numeric', month: '2-digit', day: '2-digit' })}
+                    <span className="text-gray-500 font-mono text-[11px] shrink-0">
+                      {ev.startDate}
                     </span>
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            ) : null}
+          </div>
 
-          {candidateTimetable && (
-            <div className="p-3 rounded-lg border border-gray-200 bg-gray-50/60 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold text-gray-800">
-                    Suggested Timetable: {candidateTimetable.name} ({candidateTimetable.entries.length} entries)
-                  </p>
-                  <p className="text-[10px] text-gray-500">
-                    {candidateTimetable.valid_from}
+          {/* Row 6: Editable Candidate Weekly Timetable */}
+          <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/60 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-gray-800">
+                  🗓️ Weekly Timetable {candidateTimetable ? `(${candidateTimetable.entries.length} slots)` : '(None extracted)'}
+                </p>
+                {candidateTimetable && !approveCandidateTimetable && (
+                  <p className="text-[10px] text-gray-500 truncate">
+                    {candidateTimetable.name} · {candidateTimetable.valid_from}
                     {candidateTimetable.valid_until ? ` to ${candidateTimetable.valid_until}` : ''}
                   </p>
-                </div>
-                <label className="flex shrink-0 items-center gap-1.5 text-[10px] text-gray-600">
+                )}
+              </div>
+              {candidateTimetable ? (
+                <label className="flex shrink-0 items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={approveCandidateTimetable}
                     onChange={(e) => setApproveCandidateTimetable(e.target.checked)}
+                    className="w-3.5 h-3.5 text-[#176b61] rounded border-gray-300"
                   />
-                  Approve and add
+                  Approve &amp; include timetable
                 </label>
-              </div>
-              <div className="max-h-32 overflow-auto rounded border border-gray-200 bg-white">
-                {candidateTimetable.entries.map((entry, index) => (
-                  <p key={`${entry.day_of_week}-${entry.start_time}-${index}`} className="px-2 py-1 text-[10px] text-gray-600 border-b last:border-b-0">
-                    Day {entry.day_of_week}, {entry.start_time}–{entry.end_time}: {entry.subject}
-                    {entry.room ? ` · ${entry.room}` : ''}
-                    {entry.instructor ? ` · ${entry.instructor}` : ''}
-                  </p>
-                ))}
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApproveCandidateTimetable(true)
+                    setCandidateTimetable(createEmptyTimetableDraft(extractedData.title))
+                  }}
+                  className="px-3 py-1 bg-[#edf6f3] hover:bg-[#dceee9] text-[#176b61] border border-[#cce5df] rounded-full text-[11px] font-semibold cursor-pointer self-start sm:self-auto"
+                >
+                  + Add Manual Timetable
+                </button>
+              )}
             </div>
-          )}
+
+            {approveCandidateTimetable && (
+              <div className="pt-1">
+                <DocumentTimetableEditor
+                  timetable={candidateTimetable}
+                  docTitle={extractedData.title}
+                  onChange={(next) => {
+                    setCandidateTimetable(next)
+                    if (!next) setApproveCandidateTimetable(false)
+                  }}
+                  disabled={isLoading}
+                />
+              </div>
+            )}
+          </div>
 
           {error && <p className="text-red-600 text-xs font-medium">{error}</p>}
 

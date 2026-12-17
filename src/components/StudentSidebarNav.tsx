@@ -85,9 +85,24 @@ const navItems: NavItem[] = [
       </svg>
     ),
   },
+  {
+    name: 'Profile',
+    href: '/student/profile',
+    icon: ({ className }) => (
+      <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+      </svg>
+    ),
+  },
 ]
 
-export function StudentSidebarNav({ onItemClick }: { onItemClick?: () => void }) {
+export function StudentSidebarNav({
+  onItemClick,
+  attentionCount = 0,
+}: {
+  onItemClick?: () => void
+  attentionCount?: number
+}) {
   const pathname = usePathname()
 
   return (
@@ -96,6 +111,10 @@ export function StudentSidebarNav({ onItemClick }: { onItemClick?: () => void })
         const isActive = item.exact
           ? pathname === item.href
           : pathname.startsWith(item.href)
+        const dynamicBadge =
+          item.href === '/student/attention' && attentionCount > 0
+            ? String(attentionCount)
+            : item.badge
 
         return (
           <Link
@@ -116,9 +135,9 @@ export function StudentSidebarNav({ onItemClick }: { onItemClick?: () => void })
               />
               <span>{item.name}</span>
             </div>
-            {item.badge && (
+            {dynamicBadge && (
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#176b61] text-white">
-                {item.badge}
+                {dynamicBadge}
               </span>
             )}
           </Link>

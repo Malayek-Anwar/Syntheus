@@ -51,6 +51,9 @@ export async function markDocumentCompleted(documentId: string): Promise<{ succe
     if (insertError && insertError.code !== '23505') {
       return { success: false, error: insertError.message }
     }
+    revalidatePath('/student', 'layout')
+    revalidatePath('/student')
+    revalidatePath('/student/attention')
     return { success: true }
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) }
@@ -85,6 +88,9 @@ export async function unmarkDocumentCompleted(documentId: string): Promise<{ suc
       .eq('student_id', auth.student.id)
 
     if (error) return { success: false, error: error.message }
+    revalidatePath('/student', 'layout')
+    revalidatePath('/student')
+    revalidatePath('/student/attention')
     return { success: true }
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) }
@@ -140,6 +146,7 @@ async function setCompletionVerificationState(
 
     revalidatePath('/admin/completions')
     revalidatePath('/admin')
+    revalidatePath('/student', 'layout')
     revalidatePath('/student/attention')
     return { success: true }
   } catch (error: unknown) {

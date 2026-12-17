@@ -1254,6 +1254,19 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
     try {
       await waitForHttpServer(`${baseUrl}/login`, child)
 
+      // Public recovery routes and callback guard
+      const forgotRes = await fetch(`${baseUrl}/forgot-password`, { redirect: 'manual' })
+      expect(forgotRes.status).toBe(200)
+
+      const resetRes = await fetch(`${baseUrl}/reset-password`, { redirect: 'manual' })
+      expect(resetRes.status).toBe(200)
+
+      const callbackMissing = await fetch(`${baseUrl}/auth/callback?next=https://evil.example`, {
+        redirect: 'manual',
+      })
+      expect(callbackMissing.status).toBe(307)
+      expect(callbackMissing.headers.get('location')).toContain('/login')
+
       // Unauthenticated boundaries
       const adminUnauth = await fetch(`${baseUrl}/admin`, { redirect: 'manual' })
       expect(adminUnauth.status).toBe(307)
@@ -1301,6 +1314,7 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
         '/student/archive',
         '/student/my-documents',
         '/student/chat',
+        '/student/profile',
       ]) {
         const res = await fetch(`${baseUrl}${route}`, {
           headers: { cookie: studentACookie },
@@ -1308,6 +1322,14 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
         })
         expect(res.status, `Expected 200 on ${route}`).toBe(200)
       }
+
+      const profileRes = await fetch(`${baseUrl}/student/profile`, {
+        headers: { cookie: studentACookie },
+        redirect: 'manual',
+      })
+      const profileHtml = await profileRes.text()
+      expect(profileHtml).toContain(`E2E-CSE-${runId}`)
+      expect(profileHtml).toContain(`e2e-student-a-${runId}@syntheus.test`)
 
       const chatRes = await fetch(`${baseUrl}/student/chat?c=${citedConversationId}`, {
         headers: { cookie: studentACookie },
@@ -1329,21 +1351,21 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
       const bChatHtml = await bChatRes.text()
       expect(bChatHtml).not.toContain('Your OS Mid-Sem exam schedule aligns with your private Semaphore study notes.')
 
-      const studentOnAdmin = await fetch(`${baseUrl}/admin`, {
-        headers: { cookie: studentACookie },
-        redirect: 'manual',
-      })
-      expect(studentOnAdmin.status).toBe(307)
-      expect(studentOnAdmin.headers.get('location')).toContain('/unauthorized')
+      for (const blockedAdminPath of [
+        '/admin',
+        '/admin/students',
+        '/admin/documents',
+        '/admin/completions',
+      ]) {
+        const studentOnAdminPath = await fetch(`${baseUrl}${blockedAdminPath}`, {
+          headers: { cookie: studentACookie },
+          redirect: 'manual',
+        })
+        expect(studentOnAdminPath.status, `Expected 307 on ${blockedAdminPath}`).toBe(307)
+        expect(studentOnAdminPath.headers.get('location')).toContain('/unauthorized')
+      }
 
-      const studentOnCompletions = await fetch(`${baseUrl}/admin/completions`, {
-        headers: { cookie: studentACookie },
-        redirect: 'manual',
-      })
-      expect(studentOnCompletions.status).toBe(307)
-      expect(studentOnCompletions.headers.get('location')).toContain('/unauthorized')
-
-      // Admin accesses /admin and /admin/completions cleanly with rendered completion data
+      // Admin accesses /admin, /admin/students, /admin/documents, and /admin/completions cleanly
       const adminRoute = await fetch(`${baseUrl}/admin`, {
         headers: { cookie: adminCookie },
         redirect: 'manual',
@@ -1351,6 +1373,23 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
       expect(adminRoute.status).toBe(200)
       const adminHtml = await adminRoute.text()
       expect(adminHtml).toContain('Review Completions')
+
+      const adminStudentsRoute = await fetch(`${baseUrl}/admin/students`, {
+        headers: { cookie: adminCookie },
+        redirect: 'manual',
+      })
+      expect(adminStudentsRoute.status).toBe(200)
+      const adminStudentsHtml = await adminStudentsRoute.text()
+      expect(adminStudentsHtml).toContain(`E2E-CSE-${runId}`)
+      expect(adminStudentsHtml).toContain(`e2e-student-a-${runId}@syntheus.test`)
+
+      const adminDocsRoute = await fetch(`${baseUrl}/admin/documents`, {
+        headers: { cookie: adminCookie },
+        redirect: 'manual',
+      })
+      expect(adminDocsRoute.status).toBe(200)
+      const adminDocsHtml = await adminDocsRoute.text()
+      expect(adminDocsHtml).toContain(`CSE Sem 5 OS Notice ${runId}`)
 
       const completionsRoute = await fetch(`${baseUrl}/admin/completions`, {
         headers: { cookie: adminCookie },

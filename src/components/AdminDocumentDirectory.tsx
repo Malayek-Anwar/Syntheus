@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { EditAdminDocumentModal, type AdminDocumentItem } from './EditAdminDocumentModal'
 import { DeleteAdminDocumentButton } from './DeleteAdminDocumentButton'
-import { toggleDocumentLifecycle } from '@/app/admin/actions'
+import { getAdminDocumentSignedUrl, toggleDocumentLifecycle } from '@/app/admin/actions'
 import { useRouter } from 'next/navigation'
 import { CATEGORY_META } from '@/utils/constants'
 import { formatInstitutionalDate } from '@/utils/deadlines'
@@ -18,9 +18,28 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
   const [activeTab, setActiveTab] = useState<LifecycleTab>('live')
   const [searchQuery, setSearchQuery] = useState('')
   const [editingDoc, setEditingDoc] = useState<AdminDocumentItem | null>(null)
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; signedUrl: string } | null>(null)
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null)
   const [isTogglingId, setIsTogglingId] = useState<string | null>(null)
   const [toggleError, setToggleError] = useState<string | null>(null)
   const router = useRouter()
+
+  const handleOpenPreview = async (doc: AdminDocumentItem) => {
+    setLoadingPreviewId(doc.id)
+    setToggleError(null)
+    try {
+      const res = await getAdminDocumentSignedUrl(doc.id)
+      if (!res.success || !res.signedUrl) {
+        setToggleError(res.error || 'Could not generate document preview URL.')
+        return
+      }
+      setPreviewDoc({ title: doc.title, signedUrl: res.signedUrl })
+    } catch (err) {
+      setToggleError(err instanceof Error ? err.message : 'Failed to load PDF preview.')
+    } finally {
+      setLoadingPreviewId(null)
+    }
+  }
 
   const counts = useMemo(() => {
     let live = 0
@@ -119,7 +138,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-[#dfe7e3]">
+      <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-[#dfe7e3]">
         <button
           onClick={() => setActiveTab('live')}
           className={`flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-full whitespace-nowrap transition-all cursor-pointer ${
@@ -208,7 +227,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
             return (
               <div
                 key={doc.id}
-                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#fbfcfb] transition-colors"
+                className="p-4 sm:p-5 flex flex-col gap-3.5 hover:bg-[#fbfcfb] transition-colors"
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -272,7 +291,17 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
                 </div>
 
                 {/* Actions Toolbar */}
-                <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap justify-end flex-shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-100">
+                <div className="flex items-center gap-2 flex-wrap justify-end pt-2.5 border-t border-gray-100">
+                  <button
+                    type="button"
+                    disabled={loadingPreviewId === doc.id}
+                    onClick={() => handleOpenPreview(doc)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <span>👁️</span>
+                    <span>{loadingPreviewId === doc.id ? 'Opening...' : 'View PDF'}</span>
+                  </button>
+
                   {doc.status !== 'processing' && (
                     <button
                       onClick={() => setEditingDoc(doc)}
@@ -347,6 +376,73 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
         isOpen={Boolean(editingDoc)}
         onClose={() => setEditingDoc(null)}
       />
+
+      {previewDoc && (
+        <AdminPdfPreviewModal
+          title={previewDoc.title}
+          signedUrl={previewDoc.signedUrl}
+          onClose={() => setPreviewDoc(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+function AdminPdfPreviewModal({
+  title,
+  signedUrl,
+  onClose,
+}: {
+  title: string
+  signedUrl: string
+  onClose: () => void
+}) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-pdf-preview-title"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+    >
+      <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-4xl w-full h-[85vh] flex flex-col overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-gray-200 bg-gray-50 flex items-center justify-between gap-3 shrink-0">
+          <h3 id="admin-pdf-preview-title" className="text-sm font-bold text-gray-900 truncate">
+            📄 {title}
+          </h3>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={signedUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 text-xs font-semibold text-[#176b61] bg-[#edf6f3] hover:bg-[#dceee9] border border-[#cce5df] rounded-lg whitespace-nowrap"
+            >
+              Open in New Tab ↗
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 bg-slate-100 min-h-0">
+          <iframe
+            src={signedUrl}
+            title={`PDF preview: ${title}`}
+            className="w-full h-full border-0"
+          />
+        </div>
+      </div>
     </div>
   )
 }
