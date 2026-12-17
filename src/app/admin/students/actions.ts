@@ -7,20 +7,26 @@ import type { Student } from '@/types/database'
 
 export async function verifyStudentAccount(studentId: string): Promise<{ success: boolean; error?: string }> {
   try {
+    if (!studentId?.trim()) {
+      return { success: false, error: 'Student ID is required' }
+    }
     const auth = await verifyAdminAction()
     if (!auth.authorized) {
       return { success: false, error: auth.error || 'Admin privileges required' }
     }
 
-    const { error } = await auth.supabase
+    const { data, error } = await auth.supabase
       .from('students')
       .update({
         account_status: 'active',
         updated_at: new Date().toISOString(),
       })
       .eq('id', studentId)
+      .select('id')
+      .maybeSingle()
 
     if (error) throw new Error(error.message)
+    if (!data) return { success: false, error: 'Student registration not found' }
 
     revalidatePath('/admin')
     return { success: true }
@@ -32,20 +38,26 @@ export async function verifyStudentAccount(studentId: string): Promise<{ success
 
 export async function suspendStudentAccount(studentId: string): Promise<{ success: boolean; error?: string }> {
   try {
+    if (!studentId?.trim()) {
+      return { success: false, error: 'Student ID is required' }
+    }
     const auth = await verifyAdminAction()
     if (!auth.authorized) {
       return { success: false, error: auth.error || 'Admin privileges required' }
     }
 
-    const { error } = await auth.supabase
+    const { data, error } = await auth.supabase
       .from('students')
       .update({
         account_status: 'suspended',
         updated_at: new Date().toISOString(),
       })
       .eq('id', studentId)
+      .select('id')
+      .maybeSingle()
 
     if (error) throw new Error(error.message)
+    if (!data) return { success: false, error: 'Student registration not found' }
 
     revalidatePath('/admin')
     return { success: true }

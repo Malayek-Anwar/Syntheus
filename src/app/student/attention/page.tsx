@@ -109,8 +109,8 @@ export default async function StudentAttentionPage({
           >
             Completed
           </Link>
-          <span className="inline-flex items-center text-xs font-semibold text-[#176b61] bg-[#edf6f3] px-3.5 py-1.5 rounded-full border border-[#cce5df]">
-            {studentDept} · Sem {studentSem}
+          <span className="inline-flex items-center text-[11px] font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200">
+            Scope: {studentDept} · Sem {studentSem}
           </span>
         </div>
       </div>
@@ -124,13 +124,26 @@ export default async function StudentAttentionPage({
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {visibleEvents.map((ev) => {
               const meta = EVENT_TYPE_META[ev.event_type as AcademicEventType] || { label: ev.event_type, icon: '📌' }
-              return (
-                <div key={ev.id} className="p-2.5 rounded-lg bg-white border border-[#e7dfc5] text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-gray-900 truncate">{ev.title}</span>
-                    <span className="text-[10px] text-[#756843] font-mono">{formatInstitutionalDate(ev.starts_at)}</span>
+              const content = (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-gray-900 leading-snug line-clamp-2">{ev.title}</span>
+                    <span className="text-[10px] text-[#756843] font-mono shrink-0">{formatInstitutionalDate(ev.starts_at)}</span>
                   </div>
-                  <span className="text-[10px] text-gray-500">{meta.label}</span>
+                  <span className="text-[10px] text-gray-500 block mt-1">{meta.label}</span>
+                </>
+              )
+              return ev.source_document_id ? (
+                <Link
+                  key={ev.id}
+                  href={`/student/notices/${ev.source_document_id}`}
+                  className="p-2.5 rounded-lg bg-white border border-[#e7dfc5] text-xs hover:border-[#176b61]/50 hover:shadow-xs transition-all block"
+                >
+                  {content}
+                </Link>
+              ) : (
+                <div key={ev.id} className="p-2.5 rounded-lg bg-white border border-[#e7dfc5] text-xs">
+                  {content}
                 </div>
               )
             })}

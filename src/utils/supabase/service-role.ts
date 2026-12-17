@@ -1,16 +1,22 @@
 import 'server-only'
 
 import { createClient } from '@supabase/supabase-js'
+import { getSupabaseUrl } from './env'
 
 export function createServiceRoleClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const supabaseUrl = getSupabaseUrl()
+  const secretKey = (
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY
+  )?.trim()
 
-  if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error('Supabase service-role configuration is required for document ingestion')
+  if (!secretKey) {
+    throw new Error(
+      'Supabase secret key configuration (SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY) is required for document ingestion'
+    )
   }
 
-  return createClient(supabaseUrl, serviceRoleKey, {
+  return createClient(supabaseUrl, secretKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
+import { formatInstitutionalDate } from '@/utils/deadlines'
 import type { Student } from '@/types/database'
 import { verifyStudentAccount, suspendStudentAccount } from '@/app/admin/students/actions'
 import { useRouter } from 'next/navigation'
@@ -129,7 +130,7 @@ export function AdminStudentDirectory({ students = [] }: AdminStudentDirectoryPr
       )}
 
       {/* Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#dfe7e3]">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-[#dfe7e3]">
         <button
           onClick={() => setActiveTab('pending')}
           className={`flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-full whitespace-nowrap transition-all cursor-pointer ${
@@ -243,7 +244,7 @@ export function AdminStudentDirectory({ students = [] }: AdminStudentDirectoryPr
                       </>
                     )}
                     <span>·</span>
-                    <span>Registered {new Date(student.created_at).toLocaleDateString()}</span>
+                    <span>Registered {formatInstitutionalDate(student.created_at)}</span>
                   </div>
                 </div>
 

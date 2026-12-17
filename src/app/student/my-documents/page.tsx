@@ -1,8 +1,9 @@
-import { createClient } from '@/utils/supabase/server'
 import { verifyStudentSession } from '@/utils/auth'
 import { redirect } from 'next/navigation'
+import Link from 'next/link'
 import { PersonalUploadForm } from '@/components/PersonalUploadForm'
 import { DeleteDocumentButton } from '@/components/DeleteDocumentButton'
+import { formatInstitutionalDate } from '@/utils/deadlines'
 import { getPersonalSignedUrl, SIGNED_URL_TTL_SECONDS } from '@/utils/storage'
 
 export default async function MyDocumentsPage() {
@@ -66,40 +67,69 @@ export default async function MyDocumentsPage() {
 
           {documents && documents.length > 0 ? (
             <div className="bg-white rounded-xl shadow-xs border border-gray-200 overflow-hidden divide-y divide-gray-200">
-              {documents.map((doc) => (
-                <div key={doc.id} className="p-4 flex items-center justify-between hover:bg-gray-50 transition-colors">
-                  <div className="flex items-center gap-3 min-w-0 pr-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#edf6f3] text-[#176b61] border border-[#cce5df] flex items-center justify-center flex-shrink-0 font-bold text-xs">
-                      PDF
+              {documents.map((doc) => {
+                const isReady = doc.status === 'ready'
+                const isFailed = doc.status === 'failed'
+
+                return (
+                  <div
+                    key={doc.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50 transition-colors"
+                  >
+                    <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-lg bg-[#edf6f3] text-[#176b61] border border-[#cce5df] flex items-center justify-center flex-shrink-0 font-bold text-xs">
+                        PDF
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-sm font-semibold text-gray-900 truncate">{doc.title}</p>
+                        <div className="text-xs text-gray-500 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                          <span>{formatInstitutionalDate(doc.created_at, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                          <span>•</span>
+                          <span>{Math.round(doc.file_size / 1024)} KB</span>
+                          <span>•</span>
+                          <span className="text-[#176b61] font-medium bg-[#edf6f3] px-1.5 py-0.5 rounded text-[10px] border border-[#cce5df]">
+                            🔒 Signed Access
+                          </span>
+                          {isReady ? (
+                            <span className="text-emerald-700 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded text-[10px] border border-emerald-200">
+                              ✓ Ready for AI
+                            </span>
+                          ) : isFailed ? (
+                            <span className="text-red-700 font-semibold bg-red-50 px-1.5 py-0.5 rounded text-[10px] border border-red-200">
+                              ⚠ Processing Failed
+                            </span>
+                          ) : (
+                            <span className="text-amber-700 font-semibold bg-amber-50 px-1.5 py-0.5 rounded text-[10px] border border-amber-200">
+                              ⏳ Indexing...
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-gray-900 truncate">{doc.title}</p>
-                      <p className="text-xs text-gray-500 flex items-center gap-1.5 mt-0.5">
-                        <span>{new Date(doc.created_at).toLocaleDateString()}</span>
-                        <span>•</span>
-                        <span>{Math.round(doc.file_size / 1024)} KB</span>
-                        <span>•</span>
-                        <span className="text-[#176b61] font-medium bg-[#edf6f3] px-1.5 py-0.5 rounded text-[10px] border border-[#cce5df]">
-                          🔒 Signed Access
-                        </span>
-                      </p>
+                    <div className="flex flex-wrap items-center justify-end gap-2 flex-shrink-0">
+                      {isReady && (
+                        <Link
+                          href={`/student/chat?q=${encodeURIComponent(`Summarize my personal document "${doc.title}".`)}`}
+                          className="bg-[#edf6f3] border border-[#cce5df] text-[#176b61] px-3 py-1.5 rounded-md text-xs font-semibold hover:bg-[#dceee9] transition-colors"
+                        >
+                          Ask AI
+                        </Link>
+                      )}
+                      {doc.view_url && (
+                        <a
+                          href={doc.view_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-white border border-gray-300 text-gray-700 px-3 py-1.5 rounded-md text-xs font-medium hover:bg-gray-50 shadow-2xs transition-colors"
+                        >
+                          View
+                        </a>
+                      )}
+                      <DeleteDocumentButton id={doc.id} />
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {doc.view_url && (
-                      <a
-                        href={doc.view_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="bg-white border border-gray-300 text-gray-700 px-3 py-1.5 rounded-md text-xs font-medium hover:bg-gray-50 shadow-2xs transition-colors"
-                      >
-                        View
-                      </a>
-                    )}
-                    <DeleteDocumentButton id={doc.id} />
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           ) : (
             <div className="text-center py-12 bg-white rounded-xl border border-gray-200 border-dashed">

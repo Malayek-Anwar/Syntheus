@@ -1,4 +1,4 @@
-import { INSTITUTION_TIME_ZONE } from '@/utils/constants'
+import { INSTITUTION_TIME_ZONE, INSTITUTION_TIME_ZONE_OFFSET } from '@/utils/constants'
 
 /**
  * Utility functions for deadline calculations, active status, and automated archiving.
@@ -9,10 +9,43 @@ export function formatInstitutionalDate(
   options: Intl.DateTimeFormatOptions = {}
 ): string {
   const date = typeof value === 'string' ? new Date(value) : value
-  return new Intl.DateTimeFormat(undefined, {
+  if (Number.isNaN(date.valueOf())) return ''
+  return new Intl.DateTimeFormat('en-IN', {
     ...options,
     timeZone: INSTITUTION_TIME_ZONE,
   }).format(date)
+}
+
+export function formatInstitutionalInputDate(value: string | Date | null | undefined): string {
+  if (!value) return ''
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return value.trim()
+  }
+  const date = typeof value === 'string' ? new Date(value) : value
+  if (Number.isNaN(date.valueOf())) return ''
+  return new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: INSTITUTION_TIME_ZONE,
+  }).format(date)
+}
+
+export function getInstitutionalWeekday(value: Date = new Date()): number {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    timeZone: INSTITUTION_TIME_ZONE,
+  }).format(value)
+  const map: Record<string, number> = {
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+    Sun: 7,
+  }
+  return map[weekday] ?? 1
 }
 
 /**
@@ -53,8 +86,7 @@ export function isNoticeDeadlinePassed(
   if (!deadline) return false
 
   if (typeof deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
-    const [year, month, day] = deadline.split('-').map(Number)
-    const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999)
+    const endOfDay = new Date(`${deadline}T23:59:59.999${INSTITUTION_TIME_ZONE_OFFSET}`)
     return endOfDay.getTime() < now.getTime()
   }
 

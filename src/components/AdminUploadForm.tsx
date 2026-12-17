@@ -127,20 +127,35 @@ export function AdminUploadForm() {
 
       const targetDepts = selectedDepts.includes('All') ? null : selectedDepts
       const targetSems = selectedSems.length === 0 ? null : selectedSems
-      const targetSecs = selectedSections.trim()
-        ? selectedSections.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
-        : null
+      const parsedSections = selectedSections.trim()
+        ? Array.from(new Set(selectedSections.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)))
+        : []
+      const targetSecs = parsedSections.length > 0 ? parsedSections : null
+
+      const rawTitle = formData.get('title')
+      const rawDescription = formData.get('description')
+      const rawExpiresAt = formData.get('expires_at')
+
+      const resolvedTitle = typeof rawTitle === 'string' && rawTitle.trim()
+        ? rawTitle.trim()
+        : extractedData.title
+      const resolvedDescription = typeof rawDescription === 'string'
+        ? rawDescription.trim()
+        : (extractedData.description ?? '')
+      const resolvedExpiresAt = typeof rawExpiresAt === 'string'
+        ? (rawExpiresAt.trim() || null)
+        : (extractedData.expires_at || null)
 
       const result = await publishDocument({
         documentId: extractedData.documentId,
-        title: (formData.get('title') as string) || extractedData.title,
-        description: (formData.get('description') as string) || extractedData.description,
+        title: resolvedTitle,
+        description: resolvedDescription,
         category: selectedCategory,
         tracks_completion: tracksCompletion,
         target_departments: targetDepts,
         target_semesters: targetSems,
         target_sections: targetSecs,
-        expires_at: (formData.get('expires_at') as string) || extractedData.expires_at || null,
+        expires_at: resolvedExpiresAt,
         candidate_events: approveCandidateEvents ? candidateEvents : [],
         candidate_timetable: approveCandidateTimetable ? candidateTimetable : null,
         isDraft,
@@ -460,8 +475,9 @@ export function AdminUploadForm() {
                 type="button"
                 disabled={isLoading}
                 onClick={(e) => {
-                  const form = e.currentTarget.closest('form') as HTMLFormElement
+                  const form = e.currentTarget.closest('form') as HTMLFormElement | null
                   if (form) {
+                    if (!form.reportValidity()) return
                     const fakeEvent = {
                       preventDefault: () => {},
                       currentTarget: form,

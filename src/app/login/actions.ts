@@ -2,7 +2,6 @@
 
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
-import { normalizeSection } from '@/utils/audience'
 
 export async function login(formData: FormData) {
   const email = formData.get('email') as string
@@ -38,27 +37,26 @@ export async function login(formData: FormData) {
   // 2. Check student record
   const { data: studentRecord } = await supabase
     .from('students')
-    .select('id, account_status, roll_number, institutional_name, department, semester, section')
+    .select('id, account_status')
     .eq('id', user.id)
     .maybeSingle()
 
-  if (studentRecord) {
-    if (studentRecord.account_status === 'pending') {
-      await supabase.auth.signOut()
-      const searchParams = new URLSearchParams({
-        pending: 'true',
-        name: studentRecord.institutional_name || '',
-        roll: studentRecord.roll_number || '',
-        dept: studentRecord.department || '',
-        sem: studentRecord.semester ? String(studentRecord.semester) : '',
-        sec: studentRecord.section || '',
-      })
-      redirect(`/login?${searchParams.toString()}`)
-    }
-    if (studentRecord.account_status === 'suspended') {
-      await supabase.auth.signOut()
-      redirect(`/login?message=${encodeURIComponent('Your student account has been suspended. Please contact the administrator.')}`)
-    }
+  if (!studentRecord) {
+    await supabase.auth.signOut()
+    redirect(
+      `/login?message=${encodeURIComponent(
+        'No student or administrator profile is linked to this account. Please contact your institution administrator.',
+      )}`,
+    )
+  }
+
+  if (studentRecord.account_status === 'pending') {
+    await supabase.auth.signOut()
+    redirect('/login?pending=true')
+  }
+  if (studentRecord.account_status === 'suspended') {
+    await supabase.auth.signOut()
+    redirect(`/login?message=${encodeURIComponent('Your student account has been suspended. Please contact the administrator.')}`)
   }
 
   redirect('/student')

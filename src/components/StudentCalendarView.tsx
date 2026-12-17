@@ -1,23 +1,24 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { EVENT_TYPE_META } from '@/utils/constants'
 import type { AcademicEvent, Timetable, TimetableEntry, AcademicEventType } from '@/types/database'
-import { formatInstitutionalDate } from '@/utils/deadlines'
+import { formatInstitutionalDate, getInstitutionalWeekday } from '@/utils/deadlines'
 
 interface StudentCalendarViewProps {
   events: AcademicEvent[]
   timetables: Array<Timetable & { entries: TimetableEntry[] }>
 }
 
-const DAYS_OF_WEEK = [
+const ALL_DAYS_OF_WEEK = [
   { day: 1, name: 'Monday', short: 'Mon' },
   { day: 2, name: 'Tuesday', short: 'Tue' },
   { day: 3, name: 'Wednesday', short: 'Wed' },
   { day: 4, name: 'Thursday', short: 'Thu' },
   { day: 5, name: 'Friday', short: 'Fri' },
   { day: 6, name: 'Saturday', short: 'Sat' },
+  { day: 7, name: 'Sunday', short: 'Sun' },
 ]
 
 function formatTime(timeStr: string) {
@@ -35,13 +36,35 @@ function formatTime(timeStr: string) {
 export function StudentCalendarView({ events, timetables }: StudentCalendarViewProps) {
   const [activeTab, setActiveTab] = useState<'timetable' | 'events'>('timetable')
   const [selectedEventType, setSelectedEventType] = useState<string>('all')
+  const [selectedTimetableId, setSelectedTimetableId] = useState<string>(() => timetables[0]?.id ?? '')
+
+  const activeTimetable =
+    timetables.find((t) => t.id === selectedTimetableId) || timetables[0] || null
+
+  const visibleDays = useMemo(() => {
+    const hasSundayEntries = activeTimetable?.entries?.some((entry) => entry.day_of_week === 7)
+    return hasSundayEntries
+      ? ALL_DAYS_OF_WEEK
+      : ALL_DAYS_OF_WEEK.filter((d) => d.day !== 7)
+  }, [activeTimetable])
+
+  const todayWeekday = getInstitutionalWeekday()
+
   const [selectedDay, setSelectedDay] = useState<number>(() => {
-    const today = new Date().getDay() // 0 = Sun, 1 = Mon, ..., 6 = Sat
-    return today >= 1 && today <= 6 ? today : 1
+    const hasSunday = timetables[0]?.entries?.some((entry) => entry.day_of_week === 7)
+    if (todayWeekday === 7 && !hasSunday) return 1
+    return todayWeekday
   })
 
-  // Selected timetable (use the latest / first active timetable)
-  const activeTimetable = timetables[0] || null
+  const effectiveSelectedDay = visibleDays.some((d) => d.day === selectedDay) ? selectedDay : 1
+
+  const eventTypeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const ev of events) {
+      counts.set(ev.event_type, (counts.get(ev.event_type) ?? 0) + 1)
+    }
+    return counts
+  }, [events])
 
   const filteredEvents = events.filter((ev) => {
     if (selectedEventType === 'all') return true
@@ -49,9 +72,9 @@ export function StudentCalendarView({ events, timetables }: StudentCalendarViewP
   })
 
   // Group entries by day of week
-  const entriesByDay = React.useMemo(() => {
+  const entriesByDay = useMemo(() => {
     const map = new Map<number, TimetableEntry[]>()
-    DAYS_OF_WEEK.forEach((d) => map.set(d.day, []))
+    ALL_DAYS_OF_WEEK.forEach((d) => map.set(d.day, []))
 
     if (activeTimetable?.entries) {
       activeTimetable.entries.forEach((entry) => {
@@ -112,9 +135,33 @@ export function StudentCalendarView({ events, timetables }: StudentCalendarViewP
         </div>
 
         {activeTab === 'timetable' && activeTimetable && (
-          <div className="text-xs text-gray-500 font-medium">
-            Active Schedule:{' '}
-            <span className="font-bold text-gray-800">{activeTimetable.name}</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 font-medium">
+            <span>Active Schedule:</span>
+            {timetables.length > 1 ? (
+              <select
+                aria-label="Select timetable"
+                value={activeTimetable.id}
+                onChange={(e) => setSelectedTimetableId(e.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-bold text-gray-800 focus:border-[#176b61] focus:outline-none"
+              >
+                {timetables.map((tt) => (
+                  <option key={tt.id} value={tt.id}>
+                    {tt.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-bold text-gray-800">{activeTimetable.name}</span>
+            )}
+            {activeTimetable.source_document_id && (
+              <Link
+                href={`/student/notices/${activeTimetable.source_document_id}`}
+                className="inline-flex items-center gap-1 rounded-full bg-[#edf6f3] px-2.5 py-0.5 text-[11px] font-semibold text-[#176b61] border border-[#cce5df] hover:bg-[#dceee9] transition-colors"
+              >
+                <span>Source PDF</span>
+                <span>→</span>
+              </Link>
+            )}
           </div>
         )}
       </div>
@@ -134,12 +181,12 @@ export function StudentCalendarView({ events, timetables }: StudentCalendarViewP
             <div>
               {/* Day selector tabs (mobile / tablet friendly) */}
               <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto pb-2 no-scrollbar">
-                {DAYS_OF_WEEK.map((d) => (
+                {visibleDays.map((d) => (
                   <button
                     key={d.day}
                     onClick={() => setSelectedDay(d.day)}
                     className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
-                      selectedDay === d.day
+                      effectiveSelectedDay === d.day
                         ? 'bg-[#176b61] text-white shadow-xs'
                         : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
@@ -152,18 +199,18 @@ export function StudentCalendarView({ events, timetables }: StudentCalendarViewP
               {/* Mobile Single Day View */}
               <div className="block sm:hidden space-y-3 mt-2">
                 <h3 className="text-sm font-bold text-gray-900 flex items-center justify-between">
-                  <span>{DAYS_OF_WEEK.find((d) => d.day === selectedDay)?.name} Classes</span>
+                  <span>{visibleDays.find((d) => d.day === effectiveSelectedDay)?.name} Classes</span>
                   <span className="text-xs font-normal text-gray-500">
-                    {entriesByDay.get(selectedDay)?.length || 0} sessions
+                    {entriesByDay.get(effectiveSelectedDay)?.length || 0} sessions
                   </span>
                 </h3>
 
-                {(!entriesByDay.get(selectedDay) || entriesByDay.get(selectedDay)!.length === 0) ? (
+                {(!entriesByDay.get(effectiveSelectedDay) || entriesByDay.get(effectiveSelectedDay)!.length === 0) ? (
                   <div className="p-8 text-center bg-white rounded-xl border border-gray-200 text-xs text-gray-400">
-                    No classes scheduled for {DAYS_OF_WEEK.find((d) => d.day === selectedDay)?.name}.
+                    No classes scheduled for {visibleDays.find((d) => d.day === effectiveSelectedDay)?.name}.
                   </div>
                 ) : (
-                  entriesByDay.get(selectedDay)!.map((entry) => (
+                  entriesByDay.get(effectiveSelectedDay)!.map((entry) => (
                     <div
                       key={entry.id}
                       className="p-4 bg-white rounded-xl border border-gray-200 shadow-2xs space-y-2 border-l-4 border-l-[#176b61]"
@@ -189,9 +236,9 @@ export function StudentCalendarView({ events, timetables }: StudentCalendarViewP
 
               {/* Desktop Full Week Schedule Grid */}
               <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {DAYS_OF_WEEK.map((d) => {
+                {visibleDays.map((d) => {
                   const entries = entriesByDay.get(d.day) || []
-                  const isToday = new Date().getDay() === d.day
+                  const isToday = todayWeekday === d.day
 
                   return (
                     <div
@@ -279,36 +326,25 @@ export function StudentCalendarView({ events, timetables }: StudentCalendarViewP
             >
               All Events ({events.length})
             </button>
-            <button
-              onClick={() => setSelectedEventType('exam')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-all ${
-                selectedEventType === 'exam'
-                  ? 'bg-[#176b61] text-white shadow-2xs'
-                  : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              📝 Exams
-            </button>
-            <button
-              onClick={() => setSelectedEventType('assignment_deadline')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-all ${
-                selectedEventType === 'assignment_deadline'
-                  ? 'bg-[#176b61] text-white shadow-2xs'
-                  : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              ⏰ Deadlines
-            </button>
-            <button
-              onClick={() => setSelectedEventType('holiday')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-all ${
-                selectedEventType === 'holiday'
-                  ? 'bg-[#176b61] text-white shadow-2xs'
-                  : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              🎉 Holidays
-            </button>
+            {Array.from(eventTypeCounts.entries()).map(([eventType, count]) => {
+              const meta = EVENT_TYPE_META[eventType as AcademicEventType] || {
+                label: eventType,
+                icon: '📌',
+              }
+              return (
+                <button
+                  key={eventType}
+                  onClick={() => setSelectedEventType(eventType)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-all ${
+                    selectedEventType === eventType
+                      ? 'bg-[#176b61] text-white shadow-2xs'
+                      : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  {meta.icon} {meta.label} ({count})
+                </button>
+              )
+            })}
           </div>
 
           {filteredEvents.length === 0 ? (

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react'
 import Link from 'next/link'
-import { isNoticeDeadlinePassed } from '@/utils/deadlines'
+import { formatInstitutionalDate, isNoticeDeadlinePassed } from '@/utils/deadlines'
 import { CATEGORY_META } from '@/utils/constants'
 import type { DocumentCategory } from '@/types/database'
 
@@ -63,6 +63,85 @@ const DOC_TYPE_META: Record<string, { label: string; bg: string; text: string; b
   general_notice: { label: 'General Notice', bg: 'bg-[#eef4f3]', text: 'text-[#35635d]', border: 'border-[#d5e5e1]' },
 }
 
+function classifyNoticeTabs(doc: DocumentItem): Set<FilterTabKey> {
+  const matched = new Set<FilterTabKey>()
+  const type = (doc.doc_type || 'general_notice').toLowerCase()
+  const titleLower = doc.title.toLowerCase()
+  const categoryLower = (doc.category || '').toLowerCase()
+  const hasPassed = isNoticeDeadlinePassed(doc.deadline)
+
+  if ((doc.deadline && !hasPassed) || (!doc.deadline && doc.priority?.toLowerCase() === 'high')) {
+    matched.add('deadlines')
+  }
+
+  let hasSpecificCategory = false
+
+  if (
+    type === 'fee_notice' ||
+    categoryLower === 'fees' ||
+    categoryLower.includes('fee') ||
+    titleLower.includes('fee') ||
+    titleLower.includes('dues')
+  ) {
+    matched.add('fee_notice')
+    hasSpecificCategory = true
+  }
+
+  if (
+    type === 'academic_calendar' ||
+    categoryLower === 'calendar' ||
+    categoryLower === 'schedule' ||
+    categoryLower.includes('calendar') ||
+    categoryLower.includes('schedule') ||
+    titleLower.includes('calendar') ||
+    titleLower.includes('schedule')
+  ) {
+    matched.add('academic_calendar')
+    hasSpecificCategory = true
+  }
+
+  if (
+    type === 'exam_circular' ||
+    categoryLower.includes('exam') ||
+    titleLower.includes('exam') ||
+    titleLower.includes('admit')
+  ) {
+    matched.add('exam_circular')
+    hasSpecificCategory = true
+  }
+
+  if (
+    type === 'holiday_notice' ||
+    categoryLower.includes('holiday') ||
+    titleLower.includes('holiday') ||
+    titleLower.includes('closure')
+  ) {
+    matched.add('holiday_notice')
+    hasSpecificCategory = true
+  }
+
+  if (
+    type === 'academic_notes' ||
+    categoryLower === 'syllabus' ||
+    categoryLower === 'notes' ||
+    categoryLower.includes('note') ||
+    categoryLower === 'reference_material' ||
+    categoryLower === 'question_paper' ||
+    categoryLower === 'question_bank' ||
+    titleLower.includes('note') ||
+    titleLower.includes('syllabus')
+  ) {
+    matched.add('academic_notes')
+    hasSpecificCategory = true
+  }
+
+  if (!hasSpecificCategory) {
+    matched.add('general_notice')
+  }
+
+  return matched
+}
+
 export function NoticeFilterFeed({
   documents = [],
   defaultTab = 'all',
@@ -72,7 +151,7 @@ export function NoticeFilterFeed({
   const [activeTab, setActiveTab] = useState<FilterTabKey>(defaultTab as FilterTabKey)
   const [searchQuery, setSearchQuery] = useState('')
 
-  // Compute counts for each tab
+  // Compute counts for each tab using the exact same classifier as filteredDocs
   const counts = useMemo(() => {
     const countsMap: Record<FilterTabKey, number> = {
       all: documents.length,
@@ -86,35 +165,9 @@ export function NoticeFilterFeed({
     }
 
     documents.forEach((doc) => {
-      const type = doc.doc_type || 'general_notice'
-      const titleLower = doc.title.toLowerCase()
-      const categoryLower = (doc.category || '').toLowerCase()
-      const hasPassed = isNoticeDeadlinePassed(doc.deadline)
-
-      // Active Deadlines (upcoming only)
-      if ((doc.deadline && !hasPassed) || (!doc.deadline && doc.priority?.toLowerCase() === 'high')) {
-        countsMap.deadlines++
-      }
-
-      // Exact or fallback matching for types
-      if (type === 'fee_notice' || categoryLower === 'fees' || titleLower.includes('fee') || categoryLower.includes('fee') || titleLower.includes('dues')) {
-        countsMap.fee_notice++
-      }
-      if (type === 'academic_calendar' || categoryLower === 'calendar' || categoryLower === 'schedule' || titleLower.includes('calendar') || titleLower.includes('schedule') || categoryLower.includes('calendar')) {
-        countsMap.academic_calendar++
-      }
-      if (type === 'exam_circular' || titleLower.includes('exam') || titleLower.includes('admit') || categoryLower.includes('exam')) {
-        countsMap.exam_circular++
-      }
-      if (type === 'holiday_notice' || titleLower.includes('holiday') || titleLower.includes('closure') || categoryLower.includes('holiday')) {
-        countsMap.holiday_notice++
-      }
-      if (type === 'academic_notes' || categoryLower === 'syllabus' || categoryLower === 'notes' || titleLower.includes('note') || titleLower.includes('syllabus') || categoryLower.includes('note')) {
-        countsMap.academic_notes++
-      }
-      if (type === 'general_notice' || countsMap[type as FilterTabKey] === undefined) {
-        countsMap.general_notice++
-      }
+      classifyNoticeTabs(doc).forEach((tab) => {
+        countsMap[tab]++
+      })
     })
 
     return countsMap
@@ -123,35 +176,15 @@ export function NoticeFilterFeed({
   // Filter list by tab & search query
   const filteredDocs = useMemo(() => {
     return documents.filter((doc) => {
-      // 1. Tab filtering
-      const type = doc.doc_type || 'general_notice'
-      const titleLower = doc.title.toLowerCase()
-      const categoryLower = (doc.category || '').toLowerCase()
-      const hasPassed = isNoticeDeadlinePassed(doc.deadline)
-
-      let tabMatch = true
-      if (activeTab === 'deadlines') {
-        tabMatch = Boolean((doc.deadline && !hasPassed) || (!doc.deadline && doc.priority?.toLowerCase() === 'high'))
-      } else if (activeTab === 'fee_notice') {
-        tabMatch = type === 'fee_notice' || titleLower.includes('fee') || categoryLower.includes('fee') || titleLower.includes('dues')
-      } else if (activeTab === 'academic_calendar') {
-        tabMatch = type === 'academic_calendar' || titleLower.includes('calendar') || titleLower.includes('schedule') || categoryLower.includes('calendar')
-      } else if (activeTab === 'exam_circular') {
-        tabMatch = type === 'exam_circular' || titleLower.includes('exam') || titleLower.includes('admit') || categoryLower.includes('exam')
-      } else if (activeTab === 'holiday_notice') {
-        tabMatch = type === 'holiday_notice' || titleLower.includes('holiday') || titleLower.includes('closure') || categoryLower.includes('holiday')
-      } else if (activeTab === 'academic_notes') {
-        tabMatch = type === 'academic_notes' || titleLower.includes('note') || titleLower.includes('syllabus') || categoryLower.includes('note')
-      } else if (activeTab === 'general_notice') {
-        const isMappedOther = ['fee_notice', 'academic_calendar', 'exam_circular', 'holiday_notice', 'academic_notes'].includes(type)
-        tabMatch = type === 'general_notice' || !isMappedOther
+      if (activeTab !== 'all' && !classifyNoticeTabs(doc).has(activeTab)) {
+        return false
       }
-
-      if (!tabMatch) return false
 
       // 2. Search query filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim()
+        const titleLower = doc.title.toLowerCase()
+        const categoryLower = (doc.category || '').toLowerCase()
         const matchTitle = titleLower.includes(q)
         const matchCategory = categoryLower.includes(q)
         const matchSummary = (doc.summary || '').toLowerCase().includes(q)
@@ -267,11 +300,11 @@ export function NoticeFilterFeed({
                     {doc.deadline && (
                       isNoticeDeadlinePassed(doc.deadline) ? (
                         <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
-                          Deadline passed · {new Date(doc.deadline).toLocaleDateString()}
+                          Deadline passed · {formatInstitutionalDate(doc.deadline)}
                         </span>
                       ) : (
                         <span className="text-[11px] font-medium text-[#756843] bg-[#f5f3eb] px-2 py-0.5 rounded-full border border-[#e7dfc5]">
-                          Due {new Date(doc.deadline).toLocaleDateString()}
+                          Due {formatInstitutionalDate(doc.deadline)}
                         </span>
                       )
                     )}
@@ -298,7 +331,7 @@ export function NoticeFilterFeed({
                       <span>· Sem {doc.target_semesters.join(', ')}</span>
                     )}
                     <span>·</span>
-                    <span>{new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+                    <span>{formatInstitutionalDate(doc.created_at, { month: 'short', day: 'numeric' })}</span>
                   </div>
                 </div>
 

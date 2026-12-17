@@ -198,7 +198,7 @@ function SignupContent() {
                       required
                       value={rollNumber}
                       onChange={(e) => setRollNumber(e.target.value)}
-                      className="block w-full rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm uppercase focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none"
+                      className="block w-full rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm uppercase placeholder:normal-case focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none"
                       placeholder="e.g. 21CS042"
                     />
                   </div>
@@ -216,7 +216,7 @@ function SignupContent() {
                     required
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
-                    className="block w-full rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none bg-white"
+                    className="w-full h-10 rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none bg-white"
                   >
                     <option value="">Select Department</option>
                     <option value="CSE">CSE (Computer Science)</option>
@@ -240,7 +240,7 @@ function SignupContent() {
                       required
                       value={semester}
                       onChange={(e) => setSemester(e.target.value)}
-                      className="block w-full rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none bg-white"
+                      className="w-full h-10 rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none bg-white"
                     >
                       <option value="">Select</option>
                       <option value="1">Sem 1</option>
@@ -267,7 +267,7 @@ function SignupContent() {
                       maxLength={4}
                       value={section}
                       onChange={(e) => setSection(e.target.value)}
-                      className="block w-full rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm uppercase focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none"
+                      className="block w-full rounded-lg border border-gray-300 py-2 px-3 text-gray-900 text-xs sm:text-sm uppercase placeholder:normal-case focus:border-[#176b61] focus:ring-1 focus:ring-[#176b61] outline-none"
                       placeholder="e.g. A"
                     />
                   </div>
@@ -296,7 +296,7 @@ function SignupContent() {
               Syntheus — Academic Intelligence Platform
             </h1>
             <p className="text-lg text-[#d8eee9] leading-relaxed">
-              Institutional notices, official timetables, exam schedules, and intelligent grounded student RAG.
+              Institutional notices, official timetables, exam schedules, and intelligent grounded student AI assistant.
             </p>
           </div>
         </div>

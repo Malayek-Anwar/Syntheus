@@ -2,6 +2,7 @@
 
 import { useState, useRef } from 'react'
 import { uploadPersonalDocument } from '@/app/student/my-documents/actions'
+import { MAX_PDF_UPLOAD_SIZE_BYTES } from '@/utils/constants'
 import { getErrorMessage } from '@/utils/errors'
 import { useRouter } from 'next/navigation'
 
@@ -17,9 +18,9 @@ export function PersonalUploadForm() {
     e.preventDefault()
     if (!file) return
 
-    // 20MB file limit check
-    if (file.size > 20 * 1024 * 1024) {
-      setError('File size exceeds the 20MB limit. Please upload a smaller PDF.')
+    // 25MB file limit check (matches server MAX_PDF_UPLOAD_SIZE_BYTES & storage bucket cap)
+    if (file.size > MAX_PDF_UPLOAD_SIZE_BYTES) {
+      setError('File size exceeds the 25MB limit. Please upload a smaller PDF.')
       return
     }
 
@@ -89,6 +90,9 @@ export function PersonalUploadForm() {
             }}
             className="block w-full text-xs sm:text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#edf6f3] file:text-[#176b61] hover:file:bg-[#dceee9] cursor-pointer border border-gray-200 rounded-xl p-2"
           />
+          <p className="text-[11px] text-slate-500 mt-1">
+            PDF only, up to 25 MB. Extracted text remains private to your account.
+          </p>
         </div>
         {error && <p className="text-red-600 text-xs">{error}</p>}
         <button

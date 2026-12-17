@@ -19,6 +19,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
   const [searchQuery, setSearchQuery] = useState('')
   const [editingDoc, setEditingDoc] = useState<AdminDocumentItem | null>(null)
   const [isTogglingId, setIsTogglingId] = useState<string | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
   const router = useRouter()
 
   const counts = useMemo(() => {
@@ -31,7 +32,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
         archived++
       } else if (doc.status === 'draft') {
         drafts++
-      } else {
+      } else if (doc.status === 'published') {
         live++
       }
     })
@@ -69,13 +70,16 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
 
   const handleQuickToggle = async (id: string, action: 'publish' | 'draft' | 'archive' | 'restore') => {
     setIsTogglingId(id)
+    setToggleError(null)
     try {
       const res = await toggleDocumentLifecycle(id, action)
       if (res.success) {
         router.refresh()
+      } else {
+        setToggleError(res.error || 'Could not update document status.')
       }
     } catch (err) {
-      console.error('Failed to toggle document lifecycle:', err)
+      setToggleError(err instanceof Error ? err.message : 'Failed to update document lifecycle.')
     } finally {
       setIsTogglingId(null)
     }
@@ -115,7 +119,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#dfe7e3]">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-[#dfe7e3]">
         <button
           onClick={() => setActiveTab('live')}
           className={`flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-full whitespace-nowrap transition-all cursor-pointer ${
@@ -174,6 +178,21 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
       </div>
 
       {/* Document List */}
+      {toggleError && (
+        <div
+          role="alert"
+          className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center justify-between gap-2"
+        >
+          <span>{toggleError}</span>
+          <button
+            type="button"
+            onClick={() => setToggleError(null)}
+            className="text-red-500 hover:text-red-700 font-semibold px-1.5 py-0.5 rounded cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {filteredDocuments.length > 0 ? (
         <div className="bg-white rounded-xl shadow-xs border border-[#dfe7e3] overflow-hidden divide-y divide-[#dfe7e3]">
           {filteredDocuments.map((doc) => {
@@ -214,6 +233,11 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
                         ARCHIVED
                       </span>
                     )}
+                    {doc.status === 'processing' && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 bg-sky-50 text-sky-800 rounded-full border border-sky-200">
+                        PROCESSING
+                      </span>
+                    )}
 
                     {doc.tracks_completion && (
                       <span className="text-[10px] font-semibold text-[#35635d] bg-[#eef4f3] px-2 py-0.5 rounded-full border border-[#d5e5e1]">
@@ -243,7 +267,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
                       <span>· Sec: {doc.target_sections.join(', ')}</span>
                     )}
                     <span>·</span>
-                    <span>{new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+                    <span>{formatInstitutionalDate(doc.created_at, { month: 'short', day: 'numeric' })}</span>
                   </div>
                 </div>
 
@@ -295,7 +319,9 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
                     </button>
                   )}
 
-                  <DeleteAdminDocumentButton id={doc.id} />
+                  <div className="pl-2 ml-1 border-l border-gray-200">
+                    <DeleteAdminDocumentButton id={doc.id} />
+                  </div>
                 </div>
               </div>
             )

@@ -120,22 +120,27 @@ export default async function StudentHomePage() {
                 icon: '📌',
               }
               return (
-                <div
+                <Link
                   key={ev.id}
-                  className="p-4 rounded-xl border border-[#dfe7e3] bg-white shadow-2xs space-y-2 hover:border-[#a9d2c9] transition-all"
+                  href={ev.source_document_id ? `/student/notices/${ev.source_document_id}` : '/student/calendar'}
+                  className="block p-4 rounded-xl border border-[#dfe7e3] bg-white shadow-2xs space-y-2 hover:border-[#176b61]/40 hover:shadow-xs transition-all group overflow-hidden"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-semibold text-gray-900 line-clamp-1">{ev.title}</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#edf6f3] text-[#176b61] flex items-center gap-1 flex-shrink-0">
-                      <span>{meta.icon}</span>
-                      <span>{meta.label}</span>
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#edf6f3] text-[#176b61] inline-flex items-center gap-1 max-w-full min-w-0">
+                      <span className="shrink-0">{meta.icon}</span>
+                      <span className="truncate">{meta.label}</span>
                     </span>
+                    {ev.all_day ? (
+                      <span className="text-[10px] uppercase font-bold text-gray-400 shrink-0">All Day</span>
+                    ) : null}
                   </div>
+                  <p className="text-xs font-semibold text-gray-900 group-hover:text-[#176b61] transition-colors line-clamp-2 leading-snug">
+                    {ev.title}
+                  </p>
                   <div className="flex items-center justify-between text-xs text-gray-500 font-mono pt-1 border-t border-gray-100">
                     <span>{formatInstitutionalDate(ev.starts_at, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                    {ev.all_day && <span className="text-[10px] uppercase font-bold text-gray-400">All Day</span>}
                   </div>
-                </div>
+                </Link>
               )
             })}
           </div>

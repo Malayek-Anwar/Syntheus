@@ -9,6 +9,7 @@ import {
   type UIMessage,
 } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
+import { buildOrderedConversationMessages } from '@/lib/chat/history'
 import { generateEmbedding } from '@/utils/embeddings'
 
 const groq = createOpenAI({
@@ -307,10 +308,13 @@ export async function POST(req: Request) {
     if (historyError) throw historyError
 
     const modelMessages = await convertToModelMessages(
-      toPersistedMessages([
-        ...(persistedMessages ?? []),
-        { id: userMessageId, role: 'user', content: lastMessage },
-      ].reverse()),
+      toPersistedMessages(
+        buildOrderedConversationMessages(persistedMessages ?? [], {
+          id: userMessageId,
+          role: 'user',
+          content: lastMessage,
+        }),
+      ),
     )
 
     const systemPrompt = `You are the Syntheus Academic Intelligence Assistant for university students.

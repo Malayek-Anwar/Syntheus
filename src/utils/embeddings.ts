@@ -11,12 +11,24 @@ type FeatureExtractionPipeline = (
 
 class PipelineSingleton {
   static instance: FeatureExtractionPipeline | null = null
+  static loadingPromise: Promise<FeatureExtractionPipeline> | null = null
 
   static async getInstance() {
-    if (this.instance === null) {
-      this.instance = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2') as FeatureExtractionPipeline
+    if (this.instance !== null) return this.instance
+    if (this.loadingPromise === null) {
+      this.loadingPromise = (
+        pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2') as Promise<FeatureExtractionPipeline>
+      )
+        .then((extractor) => {
+          this.instance = extractor
+          return extractor
+        })
+        .catch((err) => {
+          this.loadingPromise = null
+          throw err
+        })
     }
-    return this.instance
+    return this.loadingPromise
   }
 }
 

@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react'
 import Link from 'next/link'
 import { CATEGORY_META } from '@/utils/constants'
+import { formatInstitutionalDate } from '@/utils/deadlines'
 import type { StudyCategory } from '@/types/database'
 
 export interface StudyItem {
@@ -149,7 +150,7 @@ export function StudyResourceFeed({ documents = [] }: StudyResourceFeedProps) {
                       <span>{meta.label}</span>
                     </span>
                     <span className="text-[11px] text-gray-400 font-medium">
-                      {new Date(doc.created_at).toLocaleDateString(undefined, {
+                      {formatInstitutionalDate(doc.created_at, {
                         month: 'short',
                         day: 'numeric',
                         year: 'numeric',

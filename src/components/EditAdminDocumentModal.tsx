@@ -6,6 +6,7 @@ import { getErrorMessage } from '@/utils/errors'
 import { useRouter } from 'next/navigation'
 import type { DocumentCategory } from '@/types/database'
 import { ALL_DOCUMENT_CATEGORIES, CATEGORY_META } from '@/utils/constants'
+import { formatInstitutionalInputDate } from '@/utils/deadlines'
 
 const ALL_DEPTS = ['CSE', 'ECE', 'ME', 'CE', 'IT']
 const ALL_SEMS = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -111,9 +112,10 @@ function EditAdminDocumentModalForm({
       const formData = new FormData(e.currentTarget)
       const targetDepts = selectedDepts.includes('All') ? null : selectedDepts
       const targetSems = selectedSems.length === 0 ? null : selectedSems
-      const targetSecs = selectedSections.trim()
-        ? selectedSections.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
-        : null
+      const parsedSections = selectedSections.trim()
+        ? Array.from(new Set(selectedSections.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)))
+        : []
+      const targetSecs = parsedSections.length > 0 ? parsedSections : null
 
       const result = await updateDocument({
         id: document.id,
@@ -148,7 +150,7 @@ function EditAdminDocumentModalForm({
       className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
     >
       <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50/80">
+        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50/80 shrink-0">
           <div>
             <h3 className="text-lg font-bold text-gray-900 tracking-tight flex items-center gap-2">
               <span>✏️</span> Edit Institutional Document Metadata
@@ -166,7 +168,8 @@ function EditAdminDocumentModalForm({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-6 space-y-6 flex-1">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="overflow-y-auto p-6 space-y-6 flex-1">
           {/* Title and Category */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-8">
@@ -237,7 +240,7 @@ function EditAdminDocumentModalForm({
               <input
                 type="date"
                 name="expires_at"
-                defaultValue={document.expires_at ? document.expires_at.split('T')[0] : ''}
+                defaultValue={formatInstitutionalInputDate(document.expires_at)}
                 className="w-full rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-900"
               />
             </div>
@@ -312,13 +315,15 @@ function EditAdminDocumentModalForm({
             </div>
           </div>
 
+          </div>
+
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl font-medium">
+            <div className="mx-6 mb-3 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl font-medium shrink-0">
               {error}
             </div>
           )}
 
-          <div className="pt-4 border-t border-gray-200 flex items-center justify-between gap-3">
+          <div className="px-6 py-4 border-t border-gray-200 bg-gray-50/80 flex items-center justify-between gap-3 shrink-0">
             <button
               type="button"
               onClick={onClose}

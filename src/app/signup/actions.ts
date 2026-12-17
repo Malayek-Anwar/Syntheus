@@ -26,7 +26,7 @@ export async function signup(formData: FormData): Promise<SignupResult> {
   const email = getText(formData, 'email').toLowerCase()
   const password = String(formData.get('password') ?? '')
   const name = getText(formData, 'institutional_name')
-  const rollNumber = getText(formData, 'roll_number')
+  const rollNumber = getText(formData, 'roll_number').toUpperCase()
   const department = getText(formData, 'department').toUpperCase()
   const rawSemester = getText(formData, 'semester')
   const section = normalizeSection(getText(formData, 'section'))
@@ -53,7 +53,7 @@ export async function signup(formData: FormData): Promise<SignupResult> {
   const { data: existingStudent, error: existingStudentError } = await supabase
     .from('students')
     .select('id')
-    .eq('roll_number', rollNumber)
+    .ilike('roll_number', rollNumber)
     .maybeSingle()
 
   if (existingStudentError) {
@@ -88,9 +88,10 @@ export async function signup(formData: FormData): Promise<SignupResult> {
   const userId = authData.user.id
 
   try {
+    // Upsert handles databases with the on_auth_user_created_create_app_user trigger cleanly.
     const { error: appUserError } = await supabase
       .from('app_users')
-      .insert({ id: userId })
+      .upsert({ id: userId }, { onConflict: 'id', ignoreDuplicates: true })
 
     if (appUserError) {
       throw new Error('Failed to create application identity: ' + appUserError.message)

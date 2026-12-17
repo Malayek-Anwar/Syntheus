@@ -15,11 +15,16 @@ export default async function StudentLayout({
   }
 
   const student = auth.student
-  const deptStr = student.department ? `${student.department} · Sem ${student.semester || 1}` : 'Student'
+  const deptStr = student.department
+    ? `${student.department} · Sem ${student.semester || 1}${student.section ? ` · Sec ${student.section}` : ''}`
+    : 'Student'
+
+  const fullName = student.display_name || student.institutional_name || auth.user?.email || 'Student'
 
   return (
     <StudentShell
-      userEmail={auth.user?.email || student.display_name || ''}
+      userName={fullName}
+      userEmail={auth.user?.email || ''}
       userDepartment={deptStr}
       signOutAction={signout}
     >

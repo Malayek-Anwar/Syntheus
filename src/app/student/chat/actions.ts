@@ -75,16 +75,24 @@ export async function clearChatHistory(conversationId?: string) {
   }
 
   if (conversationId) {
-    await auth.supabase
+    const { error } = await auth.supabase
       .from('chat_messages')
       .delete()
       .eq('conversation_id', conversationId)
+    if (error) {
+      console.error('Error clearing conversation messages:', error)
+      throw new Error('Failed to clear chat history')
+    }
   } else {
     // Delete all conversations for this student (cascades to messages and sources)
-    await auth.supabase
+    const { error } = await auth.supabase
       .from('chat_conversations')
       .delete()
       .eq('student_id', auth.student.id)
+    if (error) {
+      console.error('Error clearing chat history:', error)
+      throw new Error('Failed to clear chat history')
+    }
   }
 
   revalidatePath('/student/chat')

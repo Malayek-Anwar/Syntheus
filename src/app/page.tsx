@@ -10,19 +10,15 @@ export default async function HomePage() {
 
   if (identity.student) {
     if (identity.student.account_status === 'pending') {
-      const searchParams = new URLSearchParams({
-        pending: 'true',
-        name: identity.student.institutional_name || '',
-        roll: identity.student.roll_number || '',
-        dept: identity.student.department || '',
-        sem: identity.student.semester ? String(identity.student.semester) : '',
-        sec: identity.student.section || '',
-      })
-      redirect(`/login?${searchParams.toString()}`)
+      redirect('/login?pending=true')
     }
     if (identity.student.account_status === 'active') {
       redirect('/student')
     }
+    redirect('/unauthorized')
+  }
+
+  if (identity.user) {
     redirect('/unauthorized')
   }
 

@@ -74,7 +74,8 @@ export default async function NoticeInsightPage({
     : 'All Semesters'
 
   const now = new Date()
-  const isExpired = doc.expires_at && new Date(doc.expires_at) <= now
+  const isExpired = Boolean(doc.expires_at && new Date(doc.expires_at) <= now)
+  const isArchivedOrExpired = doc.status === 'archived' || isExpired
 
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-5xl mx-auto space-y-6 w-full animate-in fade-in duration-200">
@@ -98,6 +99,7 @@ export default async function NoticeInsightPage({
           {signedPdfUrl && (
             <a
               href={signedPdfUrl}
+              download
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-[#f1f5f3] text-slate-700 text-xs font-semibold rounded-full border border-[#dfe7e3] shadow-2xs transition-all"
@@ -121,10 +123,10 @@ export default async function NoticeInsightPage({
               <span>{catMeta.label}</span>
             </span>
 
-            {isExpired ? (
+            {isArchivedOrExpired ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300">
                 <span>📦</span>
-                <span>ARCHIVED / EXPIRED</span>
+                <span>{doc.status === 'archived' ? 'ARCHIVED' : 'EXPIRED'}</span>
               </span>
             ) : doc.expires_at ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-[#756843] bg-[#f5f3eb] border border-[#e7dfc5]">
@@ -138,7 +140,7 @@ export default async function NoticeInsightPage({
           </h1>
 
           <div className="flex flex-wrap items-center gap-y-1 gap-x-3 text-xs text-slate-500 pt-1">
-            <span>Published {new Date(doc.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+            <span>Published {formatInstitutionalDate(doc.created_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>
             <span>·</span>
             <span>Audience: {deptsText} ({semsText})</span>
           </div>
@@ -149,13 +151,23 @@ export default async function NoticeInsightPage({
                 <span className="font-semibold text-slate-900">Completion Status: </span>
                 {completion ? (
                   <span className="text-[#176b61] font-semibold">
-                    ✓ Marked Completed {completion.verified_at ? '(Verified)' : '(Pending Verification)'}
+                    ✓ Marked Completed {completion.verified_at ? '(Admin Verified)' : '(Self-marked)'}
                   </span>
+                ) : isArchivedOrExpired ? (
+                  <span className="text-slate-500">Closed (deadline passed or archived)</span>
                 ) : (
                   <span>Pending your action</span>
                 )}
               </div>
-              <NoticeCompletionButton noticeId={id} isCompleted={Boolean(completion)} />
+              {completion?.verified_at ? (
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">
+                  ✓ Verified by Admin
+                </span>
+              ) : isArchivedOrExpired ? (
+                <NoticeCompletionButton noticeId={id} isCompleted={Boolean(completion)} disabled={true} />
+              ) : (
+                <NoticeCompletionButton noticeId={id} isCompleted={Boolean(completion)} />
+              )}
             </div>
           )}
         </div>
@@ -198,10 +210,16 @@ export default async function NoticeInsightPage({
                     {ev.description && (
                       <p className="text-[11px] text-gray-500 line-clamp-2">{ev.description}</p>
                     )}
-                    <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600 font-mono">
-                      <span>{formatInstitutionalDate(ev.starts_at)}</span>
-                      {ev.ends_at && <span>→ {formatInstitutionalDate(ev.ends_at)}</span>}
-                    </div>
+                    {(() => {
+                      const startLabel = formatInstitutionalDate(ev.starts_at)
+                      const endLabel = ev.ends_at ? formatInstitutionalDate(ev.ends_at) : null
+                      return (
+                        <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600 font-mono">
+                          <span>{startLabel}</span>
+                          {endLabel && endLabel !== startLabel && <span>→ {endLabel}</span>}
+                        </div>
+                      )
+                    })()}
                   </div>
                 )
               })}

@@ -8,7 +8,9 @@ import { validatePdfUpload } from '@/lib/documents/validate-pdf-upload'
 import {
   parseAiInstitutionalMetadata,
   parsePublishDocumentPayload,
+  parseUpdateDocumentPayload,
 } from '@/lib/documents/validate-institutional-metadata'
+import { createServiceRoleClient } from '@/utils/supabase/service-role'
 import type {
   CandidateEvent,
   CandidateTimetable,
@@ -112,6 +114,13 @@ export async function parsePDF(formData: FormData): Promise<{ success: boolean; 
       baseURL: 'https://api.groq.com/openai/v1',
     })
 
+const MAX_AI_EXTRACTION_CHARS = 32_000
+
+    const aiExtractionText =
+      rawText.length > MAX_AI_EXTRACTION_CHARS
+        ? `${rawText.slice(0, MAX_AI_EXTRACTION_CHARS)}\n\n[Truncated after ${MAX_AI_EXTRACTION_CHARS} characters for metadata extraction]`
+        : rawText
+
     const completion = await groq.chat.completions.create({
       model: 'openai/gpt-oss-120b',
       messages: [
@@ -163,7 +172,7 @@ JSON Schema:
   "candidate_timetable": null
 }`
         },
-        { role: 'user', content: rawText }
+        { role: 'user', content: aiExtractionText }
       ],
       response_format: { type: 'json_object' }
     })
@@ -344,18 +353,20 @@ export async function updateDocument(payload: UpdateDocumentPayload) {
       return { success: false, error: auth.error || '403 Forbidden: Admin privileges required' }
     }
 
+    const validated = parseUpdateDocumentPayload(payload)
+
     const { data: documentId, error: updateError } = await auth.supabase.rpc(
       'update_institutional_document_metadata',
       {
-        p_document_id: payload.id,
-        p_title: payload.title,
-        p_description: payload.description ?? null,
-        p_category: payload.category,
-        p_tracks_completion: payload.tracks_completion,
-        p_target_departments: payload.target_departments,
-        p_target_semesters: payload.target_semesters,
-        p_target_sections: payload.target_sections,
-        p_expires_at: payload.expires_at ?? null,
+        p_document_id: validated.id,
+        p_title: validated.title,
+        p_description: validated.description,
+        p_category: validated.category,
+        p_tracks_completion: validated.tracks_completion,
+        p_target_departments: validated.target_departments,
+        p_target_semesters: validated.target_semesters,
+        p_target_sections: validated.target_sections,
+        p_expires_at: validated.expires_at,
       },
     )
 
@@ -398,7 +409,6 @@ export async function toggleDocumentLifecycle(id: string, action: 'publish' | 'd
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
-      .eq('uploaded_by', auth.admin.id)
       .in('status', allowedCurrentStatuses)
       .select('id')
       .maybeSingle()
@@ -440,22 +450,25 @@ export async function deletePublishedDocument(id: string) {
       throw new Error('Document uses an unexpected storage bucket')
     }
 
+    // Use service role only after verifying admin identity so message_sources remains locked down from client writes.
+    const serviceSupabase = createServiceRoleClient()
+
     // 1. Disassociate message sources
-    const { error: sourcesError } = await supabase
+    const { error: sourcesError } = await serviceSupabase
       .from('message_sources')
       .update({ document_id: null })
       .eq('document_id', id)
     if (sourcesError) throw new Error(`Failed to preserve document citations: ${sourcesError.message}`)
 
     // 2. Disassociate document completions
-    const { error: completionsError } = await supabase
+    const { error: completionsError } = await serviceSupabase
       .from('document_completions')
       .update({ document_id: null })
       .eq('document_id', id)
     if (completionsError) throw new Error(`Failed to preserve document completions: ${completionsError.message}`)
 
     // 3. Delete document from database (cascades chunks, events, timetables)
-    const { error: dbError } = await supabase
+    const { error: dbError } = await serviceSupabase
       .from('documents')
       .delete()
       .eq('id', id)

@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react'
 import Link from 'next/link'
 import type { DocumentItem } from './NoticeFilterFeed'
-import { isNoticeDeadlinePassed } from '@/utils/deadlines'
+import { formatInstitutionalDate, isNoticeDeadlinePassed } from '@/utils/deadlines'
 import { CATEGORY_META } from '@/utils/constants'
 import type { DocumentCategory } from '@/types/database'
 
@@ -151,7 +151,7 @@ export function ArchivedNoticeFeed({
                     {/* Archived Status Badges */}
                     {doc.deadline && (
                       <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
-                        Deadline passed: {new Date(doc.deadline).toLocaleDateString()}
+                        Deadline passed: {formatInstitutionalDate(doc.deadline)}
                       </span>
                     )}
 
@@ -180,7 +180,7 @@ export function ArchivedNoticeFeed({
                       <span>· Sem {doc.target_semesters.join(', ')}</span>
                     )}
                     <span>·</span>
-                    <span>Published {new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                    <span>Published {formatInstitutionalDate(doc.created_at, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
                   </div>
                 </div>
 

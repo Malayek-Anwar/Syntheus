@@ -32,7 +32,6 @@ export default async function AdminDashboard() {
   let liveCount = 0
   let draftCount = 0
   let archivedCount = 0
-  let completionTrackingCount = 0
 
   for (const doc of documents) {
     if (doc.status === 'archived' || (doc.expires_at && new Date(doc.expires_at) <= now)) {
@@ -41,9 +40,6 @@ export default async function AdminDashboard() {
       draftCount++
     } else if (doc.status === 'published') {
       liveCount++
-      if (doc.tracks_completion) {
-        completionTrackingCount++
-      }
     }
   }
 

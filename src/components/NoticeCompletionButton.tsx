@@ -4,7 +4,15 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { markNoticeFinished, markNoticeUnfinished } from '@/app/student/attention/actions'
 
-export function NoticeCompletionButton({ noticeId, isCompleted = false }: { noticeId: string; isCompleted?: boolean }) {
+export function NoticeCompletionButton({
+  noticeId,
+  isCompleted = false,
+  disabled = false,
+}: {
+  noticeId: string
+  isCompleted?: boolean
+  disabled?: boolean
+}) {
   const [completedOverride, setCompletedOverride] = useState<boolean | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const router = useRouter()
@@ -12,7 +20,7 @@ export function NoticeCompletionButton({ noticeId, isCompleted = false }: { noti
   const completed = completedOverride !== null ? completedOverride : isCompleted
 
   const handleToggle = async () => {
-    if (!noticeId || isSaving) return
+    if (!noticeId || isSaving || disabled) return
     setIsSaving(true)
 
     try {
@@ -38,8 +46,8 @@ export function NoticeCompletionButton({ noticeId, isCompleted = false }: { noti
     <button
       type="button"
       onClick={handleToggle}
-      disabled={isSaving}
-      className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer flex-shrink-0 ${
+      disabled={isSaving || disabled}
+      className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer flex-shrink-0 ${
         completed
           ? 'border border-[#cce5df] bg-[#edf6f3] text-[#176b61] hover:bg-[#dceee9]'
           : 'border border-[#d7cda9] bg-white/70 text-[#756843] hover:bg-[#f5f3eb]'

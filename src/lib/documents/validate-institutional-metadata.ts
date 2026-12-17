@@ -143,6 +143,24 @@ const publish = z.object({
   isDraft: z.boolean().optional().default(false),
 })
 
+const update = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(5000).nullable().optional(),
+  category: z.enum(categories),
+  tracks_completion: z.boolean(),
+  target_departments: z.array(z.enum(ALL_DEPARTMENTS)).min(1).max(5).nullable(),
+  target_semesters: z.array(z.number().int().min(1).max(8)).min(1).max(8).nullable(),
+  target_sections: z.array(z.string().trim().min(1).max(10)).min(1).max(30).nullable(),
+  expires_at: dateTime.nullable().optional(),
+})
+
+function normalizeSectionsList(sections: string[] | null): string[] | null {
+  if (!sections || sections.length === 0) return null
+  const unique = Array.from(new Set(sections.map((section) => section.trim().toUpperCase()).filter(Boolean)))
+  return unique.length > 0 ? unique : null
+}
+
 function normalize<
   T extends {
     starts_at: string
@@ -186,9 +204,7 @@ export function parsePublishDocumentPayload(input: unknown) {
 
   return {
     ...value,
-    target_sections: value.target_sections?.map((section) =>
-      section.toUpperCase(),
-    ) ?? null,
+    target_sections: normalizeSectionsList(value.target_sections),
     description: value.description ?? '',
     expires_at: value.expires_at
       ? normalizeExpiryDateTime(value.expires_at)
@@ -204,6 +220,19 @@ export function parsePublishDocumentPayload(input: unknown) {
             instructor: item.instructor ?? null,
           })),
         }
+      : null,
+  }
+}
+
+export function parseUpdateDocumentPayload(input: unknown) {
+  const value = update.parse(input)
+
+  return {
+    ...value,
+    target_sections: normalizeSectionsList(value.target_sections),
+    description: value.description?.trim() ? value.description.trim() : null,
+    expires_at: value.expires_at
+      ? normalizeExpiryDateTime(value.expires_at)
       : null,
   }
 }

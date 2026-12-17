@@ -5,6 +5,7 @@ import { StudentSidebarNav } from './StudentSidebarNav'
 import { BrandLogo } from './BrandLogo'
 
 interface StudentShellProps {
+  userName?: string
   userEmail: string
   userDepartment: string
   signOutAction: () => Promise<void>
@@ -12,11 +13,14 @@ interface StudentShellProps {
 }
 
 export function StudentShell({
+  userName,
   userEmail,
   userDepartment,
   signOutAction,
   children,
 }: StudentShellProps) {
+  const primaryLabel = userName || userEmail || 'Student'
+  const showSecondaryEmail = Boolean(userName && userEmail && userName !== userEmail)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -45,9 +49,16 @@ export function StudentShell({
         </div>
 
         <div className="p-4 border-t border-[#dfe7e3]">
-          <div className="mb-3 px-3">
-            <p className="text-sm font-semibold text-gray-900 truncate">{userEmail}</p>
-            <p className="text-xs text-gray-500 truncate">{userDepartment}</p>
+          <div className="mb-3 px-3 space-y-0.5">
+            <p className="text-sm font-semibold text-gray-900 truncate" title={primaryLabel}>
+              {primaryLabel}
+            </p>
+            {showSecondaryEmail && (
+              <p className="text-[11px] text-gray-500 truncate" title={userEmail}>
+                {userEmail}
+              </p>
+            )}
+            <p className="text-xs font-medium text-[#176b61] truncate">{userDepartment}</p>
           </div>
           <form action={signOutAction}>
             <button
@@ -98,9 +109,16 @@ export function StudentShell({
             </div>
 
             <div className="p-4 border-t border-[#dfe7e3]">
-              <div className="mb-3 px-3">
-                <p className="text-sm font-semibold text-gray-900 truncate">{userEmail}</p>
-                <p className="text-xs text-gray-500 truncate">{userDepartment}</p>
+              <div className="mb-3 px-3 space-y-0.5">
+                <p className="text-sm font-semibold text-gray-900 truncate" title={primaryLabel}>
+                  {primaryLabel}
+                </p>
+                {showSecondaryEmail && (
+                  <p className="text-[11px] text-gray-500 truncate" title={userEmail}>
+                    {userEmail}
+                  </p>
+                )}
+                <p className="text-xs font-medium text-[#176b61] truncate">{userDepartment}</p>
               </div>
               <form action={signOutAction}>
                 <button

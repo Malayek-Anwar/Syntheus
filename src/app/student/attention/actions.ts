@@ -1,6 +1,5 @@
 'use server'
 
-import { createClient } from '@/utils/supabase/server'
 import { verifyStudentSession, verifyAdminAction } from '@/utils/auth'
 import { isDocumentVisibleToStudent } from '@/utils/audience'
 import { getErrorMessage } from '@/utils/errors'
@@ -26,21 +25,31 @@ export async function markDocumentCompleted(documentId: string): Promise<{ succe
       return { success: false, error: 'Document not found' }
     }
 
-    // 2. Upsert document completion
-    const { error: upsertError } = await supabase
+    // 2. Insert completion idempotently (students do not have UPDATE privilege on completions)
+    const { data: existing, error: existingError } = await supabase
       .from('document_completions')
-      .upsert(
-        {
-          student_id: auth.student.id,
-          document_id: documentId,
-          document_title: doc.title,
-          completed_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'student_id,document_id' }
-      )
+      .select('id')
+      .eq('student_id', auth.student.id)
+      .eq('document_id', documentId)
+      .maybeSingle()
 
-    if (upsertError) return { success: false, error: upsertError.message }
+    if (existingError) return { success: false, error: existingError.message }
+    if (existing) return { success: true }
+
+    const nowIso = new Date().toISOString()
+    const { error: insertError } = await supabase
+      .from('document_completions')
+      .insert({
+        student_id: auth.student.id,
+        document_id: documentId,
+        document_title: doc.title,
+        completed_at: nowIso,
+        updated_at: nowIso,
+      })
+
+    if (insertError && insertError.code !== '23505') {
+      return { success: false, error: insertError.message }
+    }
     return { success: true }
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) }
@@ -55,11 +64,24 @@ export async function unmarkDocumentCompleted(documentId: string): Promise<{ suc
       return { success: false, error: auth.error || 'Active student authentication required' }
     }
 
+    const { data: existing, error: fetchError } = await auth.supabase
+      .from('document_completions')
+      .select('id, verified_at, verified_by')
+      .eq('student_id', auth.student.id)
+      .eq('document_id', documentId)
+      .maybeSingle()
+
+    if (fetchError) return { success: false, error: fetchError.message }
+    if (!existing) return { success: true }
+    if (existing.verified_at || existing.verified_by) {
+      return { success: false, error: 'Verified completions cannot be unmarked.' }
+    }
+
     const { error } = await auth.supabase
       .from('document_completions')
       .delete()
+      .eq('id', existing.id)
       .eq('student_id', auth.student.id)
-      .eq('document_id', documentId)
 
     if (error) return { success: false, error: error.message }
     return { success: true }

@@ -1,31 +1,33 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
+import { getSupabasePublicConfig } from '@/utils/supabase/env'
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   })
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({
-            request,
-          })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          )
-        },
+  const { url, key } = getSupabasePublicConfig()
+
+  const supabase = createServerClient(url, key, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll()
       },
-    }
-  )
+      setAll(cookiesToSet, headers) {
+        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
+        supabaseResponse = NextResponse.next({
+          request,
+        })
+        cookiesToSet.forEach(({ name, value, options }) =>
+          supabaseResponse.cookies.set(name, value, options)
+        )
+        Object.entries(headers).forEach(([headerName, headerValue]) =>
+          supabaseResponse.headers.set(headerName, headerValue)
+        )
+      },
+    },
+  })
 
   const {
     data: { user },
@@ -33,11 +35,16 @@ export async function proxy(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname
 
-  // Helper to construct redirect response while preserving refreshed session cookies
+  // Helper to construct redirect response while preserving refreshed session cookies and cache headers
   const createRedirect = (destination: string) => {
     const redirectResponse = NextResponse.redirect(new URL(destination, request.url))
     supabaseResponse.cookies.getAll().forEach((cookie) => {
       redirectResponse.cookies.set(cookie.name, cookie.value, cookie)
+    })
+    supabaseResponse.headers.forEach((value, headerName) => {
+      if (headerName.toLowerCase() !== 'set-cookie') {
+        redirectResponse.headers.set(headerName, value)
+      }
     })
     return redirectResponse
   }
@@ -80,6 +87,14 @@ export async function proxy(request: NextRequest) {
       if (studentRecord.account_status === 'suspended') {
         return createRedirect('/unauthorized')
       }
+    } else {
+      const { data: adminRecord } = await supabase
+        .from('admins')
+        .select('id')
+        .eq('id', user.id)
+        .maybeSingle()
+
+      return createRedirect(adminRecord ? '/admin' : '/unauthorized')
     }
   }
 

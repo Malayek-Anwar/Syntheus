@@ -3,6 +3,7 @@
 import { verifyStudentSession } from '@/utils/auth'
 import { getErrorMessage } from '@/utils/errors'
 import { PERSONAL_BUCKET } from '@/utils/storage'
+import { createServiceRoleClient } from '@/utils/supabase/service-role'
 import { ingestPersonalDocument } from '@/lib/documents/ingest-personal-document'
 import { rollbackPersonalDocument } from '@/lib/documents/rollback-personal-document'
 import { validatePdfUpload } from '@/lib/documents/validate-pdf-upload'
@@ -27,6 +28,9 @@ export async function uploadPersonalDocument(formData: FormData) {
 
     if (!title) {
       return { success: false, error: 'File and title are required' }
+    }
+    if (title.length > 200) {
+      return { success: false, error: 'Title must be 200 characters or fewer' }
     }
     const { file: pdfFile, buffer } = await validatePdfUpload(file)
 
@@ -133,15 +137,18 @@ export async function deletePersonalDocument(id: string) {
       throw new Error('Personal document storage location is invalid')
     }
 
+    // Use service role only after verifying student ownership so message_sources remains protected from client writes.
+    const serviceSupabase = createServiceRoleClient()
+
     // 1. Disassociate from message_sources
-    const { error: sourcesError } = await supabase
+    const { error: sourcesError } = await serviceSupabase
       .from('message_sources')
       .update({ personal_document_id: null })
       .eq('personal_document_id', id)
     if (sourcesError) throw new Error(`Failed to preserve personal document citations: ${sourcesError.message}`)
 
     // 2. Delete database record
-    const { error: deleteError } = await supabase
+    const { error: deleteError } = await serviceSupabase
       .from('personal_documents')
       .delete()
       .eq('id', id)
