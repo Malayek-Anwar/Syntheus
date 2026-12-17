@@ -31,6 +31,24 @@ export function formatInstitutionalInputDate(value: string | Date | null | undef
   }).format(date)
 }
 
+export function formatInstitutionalInputTime(value: string | Date | null | undefined): string {
+  if (!value) return ''
+  const date = typeof value === 'string' ? new Date(value) : value
+  if (Number.isNaN(date.valueOf())) return ''
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: INSTITUTION_TIME_ZONE,
+  }).format(date)
+}
+
+export function formatTimeInputValue(value: string | null | undefined): string {
+  if (!value) return ''
+  const match = value.trim().match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/)
+  return match ? `${match[1]}:${match[2]}` : ''
+}
+
 export function getInstitutionalWeekday(value: Date = new Date()): number {
   const weekday = new Intl.DateTimeFormat('en-US', {
     weekday: 'short',

@@ -86,14 +86,20 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
 
   let adminCookie = ''
   let studentACookie = ''
+  let studentBCookie = ''
   let studentCCookie = ''
 
   const createdUserIds: string[] = []
   const createdInstitutionalPaths: string[] = []
   const createdPersonalPaths: string[] = []
   let publishedDocId = ''
+  let bundleTestDocId = ''
+  let foreignTestDocId = ''
+  let processingTestDocId = ''
+  let publishedChunkId = ''
   let personalDocId = ''
   let conversationId = ''
+  let citedConversationId = ''
 
   beforeAll(async () => {
     env = loadIsolatedE2EEnv()
@@ -185,6 +191,7 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
 
     const studentBAuth = await createAuthedClient(env, studentBEmail, password)
     studentBClient = studentBAuth.client
+    studentBCookie = studentBAuth.cookieHeader
 
     const studentCAuth = await createAuthedClient(env, studentCEmail, password)
     studentCClient = studentCAuth.client
@@ -197,14 +204,21 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
     if (conversationId) {
       await service.from('chat_conversations').delete().eq('id', conversationId)
     }
+    if (citedConversationId) {
+      await service.from('chat_conversations').delete().eq('id', citedConversationId)
+    }
+    for (const userId of createdUserIds) {
+      await service.from('chat_conversations').delete().eq('student_id', userId)
+    }
     if (personalDocId) {
       await service.from('message_sources').update({ personal_document_id: null }).eq('personal_document_id', personalDocId)
       await service.from('personal_documents').delete().eq('id', personalDocId)
     }
-    if (publishedDocId) {
-      await service.from('message_sources').update({ document_id: null }).eq('document_id', publishedDocId)
-      await service.from('document_completions').update({ document_id: null }).eq('document_id', publishedDocId)
-      await service.from('documents').delete().eq('id', publishedDocId)
+    for (const docId of [publishedDocId, bundleTestDocId, foreignTestDocId, processingTestDocId]) {
+      if (!docId) continue
+      await service.from('message_sources').update({ document_id: null }).eq('document_id', docId)
+      await service.from('document_completions').update({ document_id: null }).eq('document_id', docId)
+      await service.from('documents').delete().eq('id', docId)
     }
     if (createdInstitutionalPaths.length > 0) {
       await service.storage.from('institutional-documents').remove(createdInstitutionalPaths)
@@ -416,6 +430,7 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
     })
     expect(aRagHit.error).toBeNull()
     expect(aRagHit.data?.some((row: { document_id: string }) => row.document_id === publishedDocId)).toBe(true)
+    publishedChunkId = aRagHit.data!.find((row: { document_id: string }) => row.document_id === publishedDocId)!.id
 
     // Orthogonal vector (< 0.30 similarity) with non-matching keyword must not bypass relevance gate
     const aRagMiss = await studentAClient.rpc('match_student_institutional_chunks', {
@@ -503,6 +518,579 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
       .eq('id', reMarked!.id)
       .select('id')
     expect(blockedDelete ?? []).toHaveLength(0)
+
+    // Admin can explicitly revert verification (trigger keeps verified_at null) and re-verify
+    const { data: reverted, error: revertErr } = await adminClient
+      .from('document_completions')
+      .update({ verified_by: null, verified_at: null })
+      .eq('id', reMarked!.id)
+      .select('verified_by, verified_at')
+      .single()
+    expect(revertErr).toBeNull()
+    expect(reverted?.verified_by).toBeNull()
+    expect(reverted?.verified_at).toBeNull()
+
+    const { error: reVerifyError } = await adminClient
+      .from('document_completions')
+      .update({ verified_by: adminId, verified_at: new Date().toISOString() })
+      .eq('id', reMarked!.id)
+    expect(reVerifyError).toBeNull()
+  })
+
+  it('atomically updates, deletes, and guards document bundles across events, timetables, and cross-document IDs', async () => {
+    const bundlePdfPath = `e2e-bundle-${runId}.pdf`
+    const foreignPdfPath = `e2e-foreign-${runId}.pdf`
+    const procPdfPath = `e2e-proc-${runId}.pdf`
+    createdInstitutionalPaths.push(bundlePdfPath, foreignPdfPath, procPdfPath)
+    const pdfBuf = buildMinimalPdfBuffer('Transactional Bundle Edit E2E Fixture')
+
+    for (const p of [bundlePdfPath, foreignPdfPath, procPdfPath]) {
+      const { error: upErr } = await adminClient.storage
+        .from('institutional-documents')
+        .upload(p, pdfBuf, { contentType: 'application/pdf', upsert: false })
+      expect(upErr).toBeNull()
+    }
+
+    const insertProcDoc = async (title: string, storagePath: string) => {
+      const { data, error } = await adminClient
+        .from('documents')
+        .insert({
+          title,
+          category: 'schedule',
+          status: 'processing',
+          storage_bucket: 'institutional-documents',
+          storage_path: storagePath,
+          mime_type: 'application/pdf',
+          file_size: pdfBuf.length,
+          uploaded_by: adminId,
+        })
+        .select('id')
+        .single()
+      expect(error).toBeNull()
+      return data!.id as string
+    }
+
+    bundleTestDocId = await insertProcDoc(`Bundle Primary ${runId}`, bundlePdfPath)
+    foreignTestDocId = await insertProcDoc(`Bundle Foreign ${runId}`, foreignPdfPath)
+    processingTestDocId = await insertProcDoc(`Bundle Processing ${runId}`, procPdfPath)
+
+    const { error: pubBundleErr } = await adminClient.rpc('publish_institutional_document', {
+      p_document_id: bundleTestDocId,
+      p_title: `Bundle Notice ${runId}`,
+      p_description: 'Initial bundle description',
+      p_category: 'schedule',
+      p_tracks_completion: true,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: '2027-04-01T18:29:59.000Z',
+      p_candidate_events: [
+        {
+          title: `Bundle Event One ${runId}`,
+          description: 'Event one notes',
+          event_type: 'exam',
+          starts_at: '2027-02-15T09:00:00.000Z',
+          ends_at: '2027-02-15T11:00:00.000Z',
+          all_day: false,
+        },
+        {
+          title: `Bundle Event Two ${runId}`,
+          description: 'Event two to delete',
+          event_type: 'registration_deadline',
+          starts_at: '2027-02-10T18:30:00.000Z',
+          ends_at: null,
+          all_day: true,
+        },
+      ],
+      p_candidate_timetable: {
+        name: `Bundle TT Initial ${runId}`,
+        valid_from: '2027-01-10',
+        valid_until: '2027-05-30',
+        entries: [
+          {
+            day_of_week: 1,
+            start_time: '09:00:00',
+            end_time: '10:00:00',
+            subject: 'Operating Systems',
+            room: 'CS-201',
+            instructor: 'Dr. Rao',
+          },
+          {
+            day_of_week: 2,
+            start_time: '10:00:00',
+            end_time: '11:00:00',
+            subject: 'Computer Networks',
+            room: 'CS-202',
+            instructor: 'Prof. Mehta',
+          },
+        ],
+      },
+      p_is_draft: false,
+    })
+    expect(pubBundleErr).toBeNull()
+
+    const { error: pubForeignErr } = await adminClient.rpc('publish_institutional_document', {
+      p_document_id: foreignTestDocId,
+      p_title: `Foreign Notice ${runId}`,
+      p_description: 'Isolated document',
+      p_category: 'notice',
+      p_tracks_completion: false,
+      p_target_departments: ['ECE'],
+      p_target_semesters: [3],
+      p_target_sections: ['B'],
+      p_expires_at: null,
+      p_candidate_events: [
+        {
+          title: `Foreign Event ${runId}`,
+          event_type: 'holiday',
+          starts_at: '2027-03-01T18:30:00.000Z',
+          all_day: true,
+        },
+      ],
+      p_candidate_timetable: {
+        name: `Foreign TT ${runId}`,
+        valid_from: '2027-01-10',
+        valid_until: null,
+        entries: [
+          {
+            day_of_week: 3,
+            start_time: '11:00:00',
+            end_time: '12:00:00',
+            subject: 'Signals & Systems',
+            room: 'EC-101',
+            instructor: 'Dr. Iyer',
+          },
+        ],
+      },
+      p_is_draft: false,
+    })
+    expect(pubForeignErr).toBeNull()
+
+    const { data: bundleEvents } = await adminClient
+      .from('academic_events')
+      .select('id, title')
+      .eq('source_document_id', bundleTestDocId)
+    expect(bundleEvents).toHaveLength(2)
+    const ev1 = bundleEvents!.find((e) => e.title === `Bundle Event One ${runId}`)!
+
+    const { data: bundleTt } = await adminClient
+      .from('timetables')
+      .select('id, timetable_entries(id, subject)')
+      .eq('source_document_id', bundleTestDocId)
+      .single()
+    expect(bundleTt?.id).toBeTruthy()
+    const slot1 = (bundleTt!.timetable_entries as Array<{ id: string; subject: string }>).find(
+      (s) => s.subject === 'Operating Systems',
+    )!
+
+    const { data: foreignEv } = await adminClient
+      .from('academic_events')
+      .select('id')
+      .eq('source_document_id', foreignTestDocId)
+      .single()
+    const { data: foreignTt } = await adminClient
+      .from('timetables')
+      .select('id, timetable_entries(id)')
+      .eq('source_document_id', foreignTestDocId)
+      .single()
+    const foreignSlotId = (foreignTt!.timetable_entries as Array<{ id: string }>)[0].id
+
+    // DB constraints: second timetable on same document & blank title checks must fail
+    const dupTtInsert = await adminClient.from('timetables').insert({
+      source_document_id: bundleTestDocId,
+      name: 'Duplicate Timetable Should Fail',
+      valid_from: '2027-01-10',
+    })
+    expect(dupTtInsert.error?.code).toBe('23505')
+
+    const blankEventInsert = await adminClient.from('academic_events').insert({
+      source_document_id: bundleTestDocId,
+      title: '   ',
+      event_type: 'other',
+      starts_at: '2027-02-20T09:00:00.000Z',
+    })
+    expect(blankEventInsert.error).not.toBeNull()
+
+    // Unauthorized calls: anon & student blocked; processing docs rejected
+    const anonRpc = await anon.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: 'Anon Hijack',
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: false,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: null,
+    })
+    expect(anonRpc.error).not.toBeNull()
+
+    const studentRpc = await studentAClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: 'Student Hijack',
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: false,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: null,
+    })
+    expect(studentRpc.error).not.toBeNull()
+
+    const processingRpc = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: processingTestDocId,
+      p_title: 'Still Processing',
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: false,
+      p_target_departments: null,
+      p_target_semesters: null,
+      p_target_sections: null,
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: null,
+    })
+    expect(processingRpc.error?.message).toContain('processing')
+
+    // Partial-operation failure: valid title & valid event 1 + invalid slot time must roll back everything
+    const partialFail = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `ROLLED_BACK_TITLE_${runId}`,
+      p_description: 'Should never persist',
+      p_category: 'schedule',
+      p_tracks_completion: false,
+      p_target_departments: ['ECE'],
+      p_target_semesters: [1],
+      p_target_sections: ['Z'],
+      p_expires_at: null,
+      p_events: [
+        {
+          id: ev1.id,
+          title: `ROLLED_BACK_EVENT_${runId}`,
+          event_type: 'exam',
+          starts_at: '2027-02-15T09:00:00.000Z',
+          all_day: false,
+        },
+      ],
+      p_timetable: {
+        id: bundleTt!.id,
+        name: 'Should Rollback TT',
+        valid_from: '2027-01-10',
+        valid_until: '2027-05-30',
+        entries: [
+          {
+            id: slot1.id,
+            day_of_week: 1,
+            start_time: '12:00:00',
+            end_time: '11:00:00', // invalid: end <= start
+            subject: 'Broken Slot',
+          },
+        ],
+      },
+    })
+    expect(partialFail.error).not.toBeNull()
+
+    const { data: docAfterRollback } = await adminClient
+      .from('documents')
+      .select('title, target_departments')
+      .eq('id', bundleTestDocId)
+      .single()
+    expect(docAfterRollback?.title).toBe(`Bundle Notice ${runId}`)
+    expect(docAfterRollback?.target_departments).toEqual(['CSE'])
+
+    const { data: eventsAfterRollback } = await adminClient
+      .from('academic_events')
+      .select('id, title')
+      .eq('source_document_id', bundleTestDocId)
+    expect(eventsAfterRollback).toHaveLength(2)
+
+    // Cross-document ID checks (event, timetable, slot, and slot ID with null timetable.id)
+    const crossEventAttempt = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `CrossDocFail_${runId}`,
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: true,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [
+        {
+          id: foreignEv!.id,
+          title: 'Hijacked Foreign Event',
+          event_type: 'holiday',
+          starts_at: '2027-03-01T18:30:00.000Z',
+          all_day: true,
+        },
+      ],
+      p_timetable: null,
+    })
+    expect(crossEventAttempt.error?.message).toContain('does not belong to this document')
+
+    const crossTtAttempt = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `Bundle Notice ${runId}`,
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: true,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: {
+        id: foreignTt!.id,
+        name: 'Hijacked TT',
+        valid_from: '2027-01-10',
+        entries: [
+          {
+            day_of_week: 1,
+            start_time: '09:00:00',
+            end_time: '10:00:00',
+            subject: 'Should Fail',
+          },
+        ],
+      },
+    })
+    expect(crossTtAttempt.error?.message).toContain('does not belong to this document')
+
+    const crossSlotAttempt = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `Bundle Notice ${runId}`,
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: true,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: {
+        id: bundleTt!.id,
+        name: 'Slot Theft Attempt',
+        valid_from: '2027-01-10',
+        entries: [
+          {
+            id: foreignSlotId,
+            day_of_week: 3,
+            start_time: '11:00:00',
+            end_time: '12:00:00',
+            subject: 'Hijacked Slot',
+          },
+        ],
+      },
+    })
+    expect(crossSlotAttempt.error?.message).toContain('does not belong to this document')
+
+    const orphanSlotAttempt = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `Bundle Notice ${runId}`,
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: true,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: {
+        id: null,
+        name: 'Orphan Slot Test',
+        valid_from: '2027-01-10',
+        entries: [
+          {
+            id: slot1.id,
+            day_of_week: 1,
+            start_time: '09:00:00',
+            end_time: '10:00:00',
+            subject: 'OS',
+          },
+        ],
+      },
+    })
+    expect(orphanSlotAttempt.error?.message).toContain('owning timetable ID')
+
+    // Successful update: preserve IDs on kept event/timetable/slot, omit deleted ones, insert new ones, sync targeting
+    const { data: updatedBundleId, error: bundleSuccessErr } = await adminClient.rpc(
+      'update_institutional_document_bundle',
+      {
+        p_document_id: bundleTestDocId,
+        p_title: `Bundle Notice Updated ${runId}`,
+        p_description: 'Updated bundle description',
+        p_category: 'schedule',
+        p_tracks_completion: false,
+        p_target_departments: ['CSE', 'IT'],
+        p_target_semesters: [5, 6],
+        p_target_sections: ['A'],
+        p_expires_at: null,
+        p_events: [
+          {
+            id: ev1.id,
+            title: `Bundle Event One Edited ${runId}`,
+            description: 'Updated notes',
+            event_type: 'exam',
+            starts_at: '2027-02-16T09:30:00.000Z',
+            ends_at: '2027-02-16T11:30:00.000Z',
+            all_day: false,
+          },
+          {
+            id: null,
+            title: `Bundle Event Three Added ${runId}`,
+            description: null,
+            event_type: 'assignment_deadline',
+            starts_at: '2027-02-28T18:30:00.000Z',
+            ends_at: null,
+            all_day: true,
+          },
+        ],
+        p_timetable: {
+          id: bundleTt!.id,
+          name: `Bundle TT Updated ${runId}`,
+          valid_from: '2027-01-15',
+          valid_until: '2027-06-15',
+          entries: [
+            {
+              id: slot1.id,
+              day_of_week: 1,
+              start_time: '08:30:00',
+              end_time: '09:30:00',
+              subject: 'Advanced Operating Systems',
+              room: 'CS-301',
+              instructor: 'Dr. Rao',
+            },
+            {
+              id: null,
+              day_of_week: 4,
+              start_time: '14:00:00',
+              end_time: '15:00:00',
+              subject: 'Distributed Systems Lab',
+              room: 'LAB-2',
+              instructor: null,
+            },
+          ],
+        },
+      },
+    )
+    expect(bundleSuccessErr).toBeNull()
+    expect(updatedBundleId).toBe(bundleTestDocId)
+
+    const { data: updatedEvents } = await adminClient
+      .from('academic_events')
+      .select('id, title, target_departments, target_semesters')
+      .eq('source_document_id', bundleTestDocId)
+    expect(updatedEvents).toHaveLength(2)
+    expect(updatedEvents!.find((e) => e.id === ev1.id)?.title).toBe(`Bundle Event One Edited ${runId}`)
+    expect(updatedEvents!.every((e) => e.target_departments?.includes('IT'))).toBe(true)
+
+    const { data: updatedTt } = await adminClient
+      .from('timetables')
+      .select('id, name, target_departments, timetable_entries(id, subject, room)')
+      .eq('source_document_id', bundleTestDocId)
+      .single()
+    expect(updatedTt?.id).toBe(bundleTt!.id)
+    expect(updatedTt?.name).toBe(`Bundle TT Updated ${runId}`)
+    expect(updatedTt?.target_departments).toEqual(['CSE', 'IT'])
+    const updatedSlots = updatedTt!.timetable_entries as Array<{ id: string; subject: string; room: string | null }>
+    expect(updatedSlots).toHaveLength(2)
+    expect(updatedSlots.find((s) => s.id === slot1.id)?.subject).toBe('Advanced Operating Systems')
+    expect(updatedSlots.some((s) => s.subject === 'Distributed Systems Lab')).toBe(true)
+
+    // Foreign doc untouched
+    const { data: foreignCheck } = await adminClient
+      .from('academic_events')
+      .select('title')
+      .eq('id', foreignEv!.id)
+      .single()
+    expect(foreignCheck?.title).toBe(`Foreign Event ${runId}`)
+
+    // Complete deletion of events ([]) and timetable (null), then fresh re-creation (id: null)
+    const { error: clearAllErr } = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `Bundle Cleared ${runId}`,
+      p_description: null,
+      p_category: 'notice',
+      p_tracks_completion: false,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: null,
+    })
+    expect(clearAllErr).toBeNull()
+
+    const { data: clearedEvents } = await adminClient
+      .from('academic_events')
+      .select('id')
+      .eq('source_document_id', bundleTestDocId)
+    expect(clearedEvents).toHaveLength(0)
+
+    const { data: clearedTt } = await adminClient
+      .from('timetables')
+      .select('id')
+      .eq('source_document_id', bundleTestDocId)
+    expect(clearedTt).toHaveLength(0)
+
+    const { data: orphanTtSlots } = await adminClient
+      .from('timetable_entries')
+      .select('id')
+      .eq('timetable_id', bundleTt!.id)
+    expect(orphanTtSlots).toHaveLength(0)
+
+    const { error: recreateErr } = await adminClient.rpc('update_institutional_document_bundle', {
+      p_document_id: bundleTestDocId,
+      p_title: `Bundle Recreated ${runId}`,
+      p_description: null,
+      p_category: 'schedule',
+      p_tracks_completion: false,
+      p_target_departments: ['CSE'],
+      p_target_semesters: [5],
+      p_target_sections: ['A'],
+      p_expires_at: null,
+      p_events: [],
+      p_timetable: {
+        id: null,
+        name: `Bundle TT Fresh ${runId}`,
+        valid_from: '2027-02-01',
+        entries: [
+          {
+            day_of_week: 5,
+            start_time: '15:00:00',
+            end_time: '16:00:00',
+            subject: 'Seminar',
+          },
+        ],
+      },
+    })
+    expect(recreateErr).toBeNull()
+
+    const { data: freshTt } = await adminClient
+      .from('timetables')
+      .select('id, name, timetable_entries(subject)')
+      .eq('source_document_id', bundleTestDocId)
+      .single()
+    expect(freshTt?.name).toBe(`Bundle TT Fresh ${runId}`)
+    expect(freshTt?.id).not.toBe(bundleTt!.id)
+    expect(freshTt?.timetable_entries).toHaveLength(1)
+
+    // Clean up dedicated bundle test fixtures immediately
+    for (const id of [bundleTestDocId, foreignTestDocId, processingTestDocId]) {
+      await service.from('documents').delete().eq('id', id)
+    }
+    await service.storage.from('institutional-documents').remove([bundlePdfPath, foreignPdfPath, procPdfPath])
+    bundleTestDocId = ''
+    foreignTestDocId = ''
+    processingTestDocId = ''
+    for (const p of [bundlePdfPath, foreignPdfPath, procPdfPath]) {
+      const idx = createdInstitutionalPaths.indexOf(p)
+      if (idx !== -1) createdInstitutionalPaths.splice(idx, 1)
+    }
   })
 
   it('isolates personal documents, chunks, storage, and atomic chat turns between students', async () => {
@@ -617,6 +1205,37 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
       .select('id')
     expect(clearErr).toBeNull()
     expect(cleared).toHaveLength(2)
+
+    // Create a persistent cited conversation across both institutional and personal sources
+    const { data: citedConv, error: citedConvErr } = await studentAClient
+      .from('chat_conversations')
+      .insert({ student_id: studentAId, title: `Cited Thread ${runId}` })
+      .select('id')
+      .single()
+    expect(citedConvErr).toBeNull()
+    citedConversationId = citedConv!.id
+
+    const { error: citedFinErr } = await studentAClient.rpc('finalize_student_chat_response', {
+      p_conversation_id: citedConversationId,
+      p_user_message_id: crypto.randomUUID(),
+      p_user_content: 'Summarize my exam notice and private notes.',
+      p_assistant_message_id: crypto.randomUUID(),
+      p_content: 'Your OS Mid-Sem exam schedule aligns with your private Semaphore study notes.',
+      p_sources: [
+        { source_id: publishedChunkId, source_type: 'institutional' },
+        { source_id: aPersonalHit.data![0].id, source_type: 'personal' },
+      ],
+      p_include_archived: false,
+    })
+    expect(citedFinErr).toBeNull()
+
+    // Student B cannot delete Student A's conversation
+    const { data: bDeleted } = await studentBClient
+      .from('chat_conversations')
+      .delete()
+      .eq('id', citedConversationId)
+      .select('id')
+    expect(bDeleted ?? []).toHaveLength(0)
   })
 
   it('serves authenticated student and admin routes cleanly via Next.js server bound to Syntheus E2E', async () => {
@@ -690,6 +1309,26 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
         expect(res.status, `Expected 200 on ${route}`).toBe(200)
       }
 
+      const chatRes = await fetch(`${baseUrl}/student/chat?c=${citedConversationId}`, {
+        headers: { cookie: studentACookie },
+        redirect: 'manual',
+      })
+      expect(chatRes.status).toBe(200)
+      const chatHtml = await chatRes.text()
+      expect(chatHtml).toContain(`Cited Thread ${runId}`)
+      expect(chatHtml).toContain('Your OS Mid-Sem exam schedule aligns with your private Semaphore study notes.')
+      expect(chatHtml).toContain(`CSE Sem 5 OS Notice ${runId}`)
+      expect(chatHtml).toContain(`Alpha OS Notes ${runId}`)
+
+      // Student B requesting Student A's ?c= must not receive Student A's thread content
+      const bChatRes = await fetch(`${baseUrl}/student/chat?c=${citedConversationId}`, {
+        headers: { cookie: studentBCookie },
+        redirect: 'manual',
+      })
+      expect(bChatRes.status).toBe(200)
+      const bChatHtml = await bChatRes.text()
+      expect(bChatHtml).not.toContain('Your OS Mid-Sem exam schedule aligns with your private Semaphore study notes.')
+
       const studentOnAdmin = await fetch(`${baseUrl}/admin`, {
         headers: { cookie: studentACookie },
         redirect: 'manual',
@@ -697,12 +1336,31 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
       expect(studentOnAdmin.status).toBe(307)
       expect(studentOnAdmin.headers.get('location')).toContain('/unauthorized')
 
-      // Admin accesses /admin cleanly
+      const studentOnCompletions = await fetch(`${baseUrl}/admin/completions`, {
+        headers: { cookie: studentACookie },
+        redirect: 'manual',
+      })
+      expect(studentOnCompletions.status).toBe(307)
+      expect(studentOnCompletions.headers.get('location')).toContain('/unauthorized')
+
+      // Admin accesses /admin and /admin/completions cleanly with rendered completion data
       const adminRoute = await fetch(`${baseUrl}/admin`, {
         headers: { cookie: adminCookie },
         redirect: 'manual',
       })
       expect(adminRoute.status).toBe(200)
+      const adminHtml = await adminRoute.text()
+      expect(adminHtml).toContain('Review Completions')
+
+      const completionsRoute = await fetch(`${baseUrl}/admin/completions`, {
+        headers: { cookie: adminCookie },
+        redirect: 'manual',
+      })
+      expect(completionsRoute.status).toBe(200)
+      const completionsHtml = await completionsRoute.text()
+      expect(completionsHtml).toContain('Completion Verification')
+      expect(completionsHtml).toContain(`E2E-CSE-${runId}`)
+      expect(completionsHtml).toContain(`CSE Sem 5 OS Notice ${runId}`)
     } finally {
       child.kill('SIGTERM')
     }
@@ -735,5 +1393,13 @@ describe('Syntheus E2E security, RLS, storage, RAG, and server routes', () => {
     expect(preserved).toHaveLength(1)
     expect(preserved?.[0]?.document_id).toBeNull()
     expect(preserved?.[0]?.document_title).toContain(`CSE Sem 5 OS Notice ${runId}`)
+
+    // Verify cited message_sources row also survived ON DELETE SET NULL with title intact
+    const { data: preservedSources } = await service
+      .from('message_sources')
+      .select('document_id, personal_document_id, source_title')
+      .ilike('source_title', `CSE Sem 5 OS Notice ${runId}%`)
+    expect(preservedSources).toHaveLength(1)
+    expect(preservedSources?.[0]?.document_id).toBeNull()
   })
 })

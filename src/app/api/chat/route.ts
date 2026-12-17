@@ -6,18 +6,29 @@ import {
   createUIMessageStreamResponse,
   isTextUIPart,
   streamText,
+  toUIMessageStream,
+  type ToolSet,
   type UIMessage,
 } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { buildOrderedConversationMessages } from '@/lib/chat/history'
+import {
+  filterGroundedSources,
+  formatConversationTitle,
+  NO_ANSWER_RESPONSE,
+  selectChunksForPersistence,
+} from '@/lib/chat/sources'
+import type {
+  ChatConversationSummary,
+  RetrievalMode,
+  SyntheusChatMessage,
+} from '@/lib/chat/types'
 import { generateEmbedding } from '@/utils/embeddings'
 
 const groq = createOpenAI({
   apiKey: process.env.GROQ_API_KEY,
   baseURL: 'https://api.groq.com/openai/v1',
 })
-
-type RetrievalMode = 'institutional' | 'personal' | 'both'
 
 type RetrievedSource = {
   id: string
@@ -44,8 +55,6 @@ const MINIMUM_RETRIEVAL_SIMILARITY = 0.3
 const PER_SOURCE_MATCH_COUNT = 6
 const FINAL_SOURCE_LIMIT = 8
 const CHAT_HISTORY_MESSAGE_LIMIT = 24
-const NO_ANSWER_RESPONSE =
-  "I couldn't find that in the official campus documents or your uploaded files."
 
 class ChatPersistenceError extends Error {
   constructor() {
@@ -102,6 +111,80 @@ function toPersistedMessages(
   }))
 }
 
+type StudentSupabaseClient = NonNullable<
+  Awaited<ReturnType<typeof verifyStudentSession>>['supabase']
+>
+
+async function resolveOrCreateConversation(params: {
+  supabase: StudentSupabaseClient
+  studentId: string
+  requestedConversationId?: string
+  createNewConversation?: boolean
+  prompt: string
+}): Promise<ChatConversationSummary> {
+  const { supabase, studentId, requestedConversationId, createNewConversation, prompt } = params
+
+  if (requestedConversationId && !createNewConversation) {
+    const { data, error } = await supabase
+      .from('chat_conversations')
+      .select('id, title, created_at, updated_at')
+      .eq('id', requestedConversationId)
+      .eq('student_id', studentId)
+      .maybeSingle()
+    if (error) throw error
+    if (data) return data as ChatConversationSummary
+  }
+
+  const nowIso = new Date().toISOString()
+  const { data: created, error: createError } = await supabase
+    .from('chat_conversations')
+    .insert({
+      student_id: studentId,
+      title: formatConversationTitle(prompt),
+      updated_at: nowIso,
+    })
+    .select('id, title, created_at, updated_at')
+    .single()
+
+  if (createError || !created) {
+    throw createError ?? new Error('Failed to create conversation')
+  }
+
+  return created as ChatConversationSummary
+}
+
+async function persistChatTurn(params: {
+  supabase: StudentSupabaseClient
+  studentId: string
+  conversationId: string
+  userMessageId: string
+  userContent: string
+  assistantMessageId: string
+  assistantContent: string
+  sources: Array<{ source_id: string; source_type: 'institutional' | 'personal' }>
+  includeArchived: boolean
+}): Promise<void> {
+  const { error } = await params.supabase.rpc('finalize_student_chat_response', {
+    p_conversation_id: params.conversationId,
+    p_user_message_id: params.userMessageId,
+    p_user_content: params.userContent,
+    p_assistant_message_id: params.assistantMessageId,
+    p_content: params.assistantContent,
+    p_sources: params.sources,
+    p_include_archived: params.includeArchived,
+  })
+
+  if (error) {
+    logChatFailure('chat_persistence_failed', {
+      studentId: params.studentId,
+      conversationId: params.conversationId,
+      assistantMessageId: params.assistantMessageId,
+      error,
+    })
+    throw new ChatPersistenceError()
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const auth = await verifyStudentSession()
@@ -113,6 +196,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       messages?: UIMessage[]
       conversationId?: string
+      createNewConversation?: boolean
       retrievalMode?: RetrievalMode
     }
 
@@ -127,53 +211,14 @@ export async function POST(req: Request) {
 
     const retrievalMode = getRetrievalMode(body.retrievalMode)
     const includeArchived = shouldIncludeArchived(lastMessage)
-    let conversationId = body.conversationId
-
-    if (conversationId) {
-      const { data, error } = await supabase
-        .from('chat_conversations')
-        .select('id')
-        .eq('id', conversationId)
-        .eq('student_id', student.id)
-        .maybeSingle()
-      if (error) throw error
-      if (!data) conversationId = undefined
-    }
-
-    if (!conversationId) {
-      const { data, error } = await supabase
-        .from('chat_conversations')
-        .select('id')
-        .eq('student_id', student.id)
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      if (error) throw error
-
-      if (data) {
-        conversationId = data.id
-      } else {
-        const { data: newConversation, error: createError } = await supabase
-          .from('chat_conversations')
-          .insert({
-            student_id: student.id,
-            title: lastMessage.slice(0, 60).trim() || 'New Chat',
-            updated_at: new Date().toISOString(),
-          })
-          .select('id')
-          .single()
-        if (createError || !newConversation) {
-          throw createError ?? new Error('Failed to create conversation')
-        }
-        conversationId = newConversation.id
-      }
-    }
-
-    if (!conversationId) {
-      throw new Error('Failed to resolve chat conversation')
-    }
-
-    const resolvedConversationId = conversationId
+    const activeConversation = await resolveOrCreateConversation({
+      supabase,
+      studentId: student.id,
+      requestedConversationId: body.conversationId,
+      createNewConversation: body.createNewConversation,
+      prompt: lastMessage,
+    })
+    const resolvedConversationId = activeConversation.id
 
     const userMessageId = crypto.randomUUID()
 
@@ -250,31 +295,26 @@ export async function POST(req: Request) {
 
     if (selectedSources.length === 0) {
       const assistantMessageId = crypto.randomUUID()
-      const { error: finalizationError } = await supabase.rpc(
-        'finalize_student_chat_response',
-        {
-          p_conversation_id: resolvedConversationId,
-          p_user_message_id: userMessageId,
-          p_user_content: lastMessage,
-          p_assistant_message_id: assistantMessageId,
-          p_content: NO_ANSWER_RESPONSE,
-          p_sources: [],
-          p_include_archived: includeArchived,
-        },
-      )
-      if (finalizationError) {
-        logChatFailure('chat_persistence_failed', {
-          studentId: student.id,
-          conversationId: resolvedConversationId,
-          assistantMessageId,
-          error: finalizationError,
-        })
-        throw finalizationError
-      }
+      await persistChatTurn({
+        supabase,
+        studentId: student.id,
+        conversationId: resolvedConversationId,
+        userMessageId,
+        userContent: lastMessage,
+        assistantMessageId,
+        assistantContent: NO_ANSWER_RESPONSE,
+        sources: [],
+        includeArchived,
+      })
 
-      const stream = createUIMessageStream<UIMessage>({
+      const stream = createUIMessageStream<SyntheusChatMessage>({
         execute: ({ writer }) => {
           const textPartId = 'no-answer'
+          writer.write({
+            type: 'data-conversation',
+            data: activeConversation,
+            transient: true,
+          })
           writer.write({ type: 'start', messageId: assistantMessageId })
           writer.write({ type: 'text-start', id: textPartId })
           writer.write({ type: 'text-delta', id: textPartId, delta: NO_ANSWER_RESPONSE })
@@ -333,7 +373,7 @@ GROUNDING:
 - Institutional documents are authoritative for institutional information.
 - Personal documents are private student-provided material and are not institutional authority.
 - Do not invent facts that are absent from the sources.
-- If the answer is not supported by the available sources, say: "I couldn't find that in the official campus documents or your uploaded files."
+- If the answer is not supported by the available sources, say: "${NO_ANSWER_RESPONSE}"
 - When a source supports an answer, name the source title in your response when practical.
 
 CURRENT AUTHORIZED RETRIEVED SOURCES (JSON DATA):
@@ -344,6 +384,7 @@ ${authorizedSources}`
       model: groq.chat('openai/gpt-oss-120b'),
       system: systemPrompt,
       messages: modelMessages,
+      abortSignal: req.signal,
       onError: ({ error }) => {
         generationFailed = true
         logChatFailure('chat_generation_failed', {
@@ -355,12 +396,48 @@ ${authorizedSources}`
     })
 
     const assistantMessageId = crypto.randomUUID()
-    const stream = result.toUIMessageStream({
-      generateMessageId: () => assistantMessageId,
-      async onEnd({ responseMessage, isAborted }) {
-        if (isAborted || generationFailed) return
+    const stream = createUIMessageStream<SyntheusChatMessage>({
+      execute: async ({ writer }) => {
+        writer.write({
+          type: 'data-conversation',
+          data: activeConversation,
+          transient: true,
+        })
+        writer.write({ type: 'start', messageId: assistantMessageId })
 
-        const assistantContent = getMessageText(responseMessage)
+        let assistantText = ''
+        let streamErrored = false
+        const uiStream = toUIMessageStream<ToolSet, SyntheusChatMessage>({
+          stream: result.stream,
+          sendStart: false,
+          sendFinish: false,
+          onError: () => {
+            streamErrored = true
+            return 'The assistant could not complete the response. Please retry.'
+          },
+        })
+
+        const reader = uiStream.getReader()
+        try {
+          while (true) {
+            const { done, value: chunk } = await reader.read()
+            if (done) break
+            if (chunk.type === 'text-delta') {
+              assistantText += chunk.delta
+            } else if (chunk.type === 'error') {
+              streamErrored = true
+            }
+            writer.write(chunk)
+          }
+        } finally {
+          reader.releaseLock()
+        }
+
+        if (req.signal?.aborted || generationFailed || streamErrored) {
+          return
+        }
+
+        const assistantContent = assistantText.trim()
         if (!assistantContent) {
           const error = new Error('Cannot finalize an empty assistant response')
           logChatFailure('chat_persistence_failed', {
@@ -372,30 +449,36 @@ ${authorizedSources}`
           throw new ChatPersistenceError()
         }
 
-        const { error: finalizationError } = await supabase.rpc(
-          'finalize_student_chat_response',
-          {
-            p_conversation_id: resolvedConversationId,
-            p_user_message_id: userMessageId,
-            p_user_content: lastMessage,
-            p_assistant_message_id: assistantMessageId,
-            p_content: assistantContent,
-            p_sources: selectedSources.map((source) => ({
-              source_id: source.id,
-              source_type: source.source_type,
-            })),
-            p_include_archived: includeArchived,
-          },
+        const persistedChunks = selectChunksForPersistence(assistantContent, selectedSources)
+        await persistChatTurn({
+          supabase,
+          studentId: student.id,
+          conversationId: resolvedConversationId,
+          userMessageId,
+          userContent: lastMessage,
+          assistantMessageId,
+          assistantContent,
+          sources: persistedChunks.map((source) => ({
+            source_id: source.id,
+            source_type: source.source_type,
+          })),
+          includeArchived,
+        })
+
+        const citations = filterGroundedSources(
+          assistantContent,
+          selectedSources.map((source) => ({
+            source_type: source.source_type,
+            document_id: source.document_id,
+            personal_document_id: source.personal_document_id,
+            source_title: source.source_title,
+          })),
         )
-        if (finalizationError) {
-          logChatFailure('chat_persistence_failed', {
-            studentId: student.id,
-            conversationId: resolvedConversationId,
-            assistantMessageId,
-            error: finalizationError,
-          })
-          throw new ChatPersistenceError()
+        if (citations.length > 0) {
+          writer.write({ type: 'data-sources', data: citations })
         }
+
+        writer.write({ type: 'finish' })
       },
       onError: (error) => error instanceof ChatPersistenceError
         ? 'The response was generated but could not be saved. Please retry.'

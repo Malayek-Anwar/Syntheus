@@ -3,19 +3,31 @@
 import { verifyAdminAction } from '@/utils/auth'
 import { normalizeAudience } from '@/utils/audience'
 import { getErrorMessage } from '@/utils/errors'
+import { revalidatePath } from 'next/cache'
 import { ingestInstitutionalDocument } from '@/lib/documents/ingest-institutional-document'
 import { validatePdfUpload } from '@/lib/documents/validate-pdf-upload'
 import {
   parseAiInstitutionalMetadata,
   parsePublishDocumentPayload,
+  parseUpdateDocumentBundlePayload,
   parseUpdateDocumentPayload,
 } from '@/lib/documents/validate-institutional-metadata'
 import { createServiceRoleClient } from '@/utils/supabase/service-role'
 import type {
   CandidateEvent,
   CandidateTimetable,
+  DocumentBundleData,
+  UpdateDocumentBundlePayload,
 } from '@/lib/documents/institutional-types'
-export type { CandidateEvent, CandidateTimetable } from '@/lib/documents/institutional-types'
+export type {
+  BundleEventInput,
+  BundleTimetableEntryInput,
+  BundleTimetableInput,
+  CandidateEvent,
+  CandidateTimetable,
+  DocumentBundleData,
+  UpdateDocumentBundlePayload,
+} from '@/lib/documents/institutional-types'
 import OpenAI from 'openai'
 import { v4 as uuidv4 } from 'uuid'
 import {
@@ -376,6 +388,153 @@ export async function updateDocument(payload: UpdateDocumentPayload) {
     return { success: true }
   } catch (error: unknown) {
     console.error('Error in updateDocument:', error)
+    return { success: false, error: getErrorMessage(error) }
+  }
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export async function getAdminDocumentBundle(
+  documentId: string,
+): Promise<{ success: boolean; data?: DocumentBundleData; error?: string }> {
+  try {
+    const auth = await verifyAdminAction()
+    if (!auth.authorized || !auth.admin) {
+      return { success: false, error: auth.error || '403 Forbidden: Admin privileges required' }
+    }
+
+    const trimmedId = documentId?.trim()
+    if (!trimmedId || !UUID_PATTERN.test(trimmedId)) {
+      return { success: false, error: 'A valid document ID is required' }
+    }
+
+    const supabase = auth.supabase
+    const [docRes, eventsRes, timetableRes] = await Promise.all([
+      supabase
+        .from('documents')
+        .select('id, status')
+        .eq('id', trimmedId)
+        .maybeSingle(),
+      supabase
+        .from('academic_events')
+        .select('id, title, description, event_type, starts_at, ends_at, all_day')
+        .eq('source_document_id', trimmedId)
+        .order('starts_at', { ascending: true })
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('timetables')
+        .select(
+          'id, name, valid_from, valid_until, timetable_entries(id, day_of_week, start_time, end_time, subject, room, instructor)',
+        )
+        .eq('source_document_id', trimmedId)
+        .maybeSingle(),
+    ])
+
+    if (docRes.error || !docRes.data) {
+      return { success: false, error: docRes.error?.message || 'Document not found' }
+    }
+    if (docRes.data.status === 'processing') {
+      return { success: false, error: 'Processing documents must be reviewed in the Upload Studio first' }
+    }
+    if (eventsRes.error) {
+      return { success: false, error: eventsRes.error.message }
+    }
+    if (timetableRes.error) {
+      return { success: false, error: timetableRes.error.message }
+    }
+
+    const rawTimetable = timetableRes.data
+    const timetable = rawTimetable
+      ? {
+          id: rawTimetable.id,
+          name: rawTimetable.name,
+          valid_from: rawTimetable.valid_from,
+          valid_until: rawTimetable.valid_until ?? null,
+          entries: (
+            (rawTimetable.timetable_entries as Array<{
+              id: string
+              day_of_week: number
+              start_time: string
+              end_time: string
+              subject: string
+              room: string | null
+              instructor: string | null
+            }> | null) ?? []
+          )
+            .slice()
+            .sort((a, b) =>
+              a.day_of_week !== b.day_of_week
+                ? a.day_of_week - b.day_of_week
+                : a.start_time.localeCompare(b.start_time),
+            ),
+        }
+      : null
+
+    return {
+      success: true,
+      data: {
+        events: (eventsRes.data ?? []).map((ev) => ({
+          id: ev.id,
+          title: ev.title,
+          description: ev.description ?? null,
+          event_type: ev.event_type,
+          starts_at: ev.starts_at,
+          ends_at: ev.ends_at ?? null,
+          all_day: Boolean(ev.all_day),
+        })),
+        timetable,
+      },
+    }
+  } catch (error: unknown) {
+    console.error('Error in getAdminDocumentBundle:', error)
+    return { success: false, error: getErrorMessage(error) }
+  }
+}
+
+export async function updateDocumentBundle(
+  payload: UpdateDocumentBundlePayload,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const auth = await verifyAdminAction()
+    if (!auth.authorized || !auth.admin) {
+      return { success: false, error: auth.error || '403 Forbidden: Admin privileges required' }
+    }
+
+    const validated = parseUpdateDocumentBundlePayload(payload)
+
+    const { data: documentId, error: updateError } = await auth.supabase.rpc(
+      'update_institutional_document_bundle',
+      {
+        p_document_id: validated.id,
+        p_title: validated.title,
+        p_description: validated.description,
+        p_category: validated.category,
+        p_tracks_completion: validated.tracks_completion,
+        p_target_departments: validated.target_departments,
+        p_target_semesters: validated.target_semesters,
+        p_target_sections: validated.target_sections,
+        p_expires_at: validated.expires_at,
+        p_events: validated.events,
+        p_timetable: validated.timetable,
+      },
+    )
+
+    if (updateError) throw new Error(updateError.message)
+    if (!documentId) throw new Error('Document bundle update returned no document ID')
+
+    revalidatePath('/admin')
+    revalidatePath('/admin/completions')
+    revalidatePath('/student')
+    revalidatePath('/student/calendar')
+    revalidatePath('/student/notices')
+    revalidatePath(`/student/notices/${validated.id}`)
+    revalidatePath('/student/archive')
+    revalidatePath('/student/attention')
+    revalidatePath('/student/study')
+
+    return { success: true }
+  } catch (error: unknown) {
+    console.error('Error in updateDocumentBundle:', error)
     return { success: false, error: getErrorMessage(error) }
   }
 }

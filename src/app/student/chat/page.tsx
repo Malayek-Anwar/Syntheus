@@ -1,40 +1,31 @@
-import { verifyStudentSession } from '@/utils/auth'
 import { redirect } from 'next/navigation'
 import { StudentChat } from '@/components/StudentChat'
-import { generatePersonalizedSuggestions, type SuggestionPrompt } from '@/utils/constants'
+import { fetchConversationMessages, fetchStudentConversations } from '@/lib/chat/queries'
+import type { SyntheusChatMessage } from '@/lib/chat/types'
 import { isDocumentVisibleToStudent } from '@/utils/audience'
-import type { UIMessage } from 'ai'
+import { verifyStudentSession } from '@/utils/auth'
+import { generatePersonalizedSuggestions } from '@/utils/constants'
 
-export default async function StudentChatPage() {
+export default async function StudentChatPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; c?: string }>
+}) {
   const auth = await verifyStudentSession()
   if (!auth.authorized || !auth.student) {
     redirect('/login')
   }
 
+  const resolvedParams = await searchParams
+  const initialQuery = resolvedParams?.q?.trim() || null
+  const requestedConversationId = resolvedParams?.c?.trim() || null
+
   const { student, supabase } = auth
   const now = new Date()
 
-  let initialMessages: UIMessage[] = []
-  let suggestions: SuggestionPrompt[] = []
-
-  // 1. Fetch latest conversation for this student
-  const { data: latestConv } = await supabase
-    .from('chat_conversations')
-    .select('id')
-    .eq('student_id', student.id)
-    .order('updated_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  // 2. Fetch messages if conversation exists, plus personal docs, events, and institutional documents
-  const [messagesRes, personalDocsRes, eventsRes, docsRes] = await Promise.all([
-    latestConv
-      ? supabase
-          .from('chat_messages')
-          .select('*')
-          .eq('conversation_id', latestConv.id)
-          .order('created_at', { ascending: true })
-      : Promise.resolve({ data: [] }),
+  // 1. Fetch conversations and personalization context in parallel
+  const [conversations, personalDocsRes, eventsRes, docsRes] = await Promise.all([
+    fetchStudentConversations(supabase, student.id),
     supabase
       .from('personal_documents')
       .select('id, title, created_at')
@@ -55,24 +46,29 @@ export default async function StudentChatPage() {
       .limit(50),
   ])
 
-  if (messagesRes.data) {
-    initialMessages = messagesRes.data.map((msg) => ({
-      id: msg.id,
-      role: msg.role as 'user' | 'assistant' | 'system',
-      parts: [{ type: 'text', text: msg.content }],
-    }))
+  const matchedRequestedConv = requestedConversationId
+    ? conversations.find((conv) => conv.id === requestedConversationId)?.id ?? null
+    : null
+
+  // Launching from an "Ask AI" deep link without ?c= starts a fresh thread.
+  const activeConversationId =
+    matchedRequestedConv ?? (initialQuery ? null : (conversations[0]?.id ?? null))
+
+  let initialMessages: SyntheusChatMessage[] = []
+  if (activeConversationId) {
+    initialMessages =
+      (await fetchConversationMessages(supabase, student.id, activeConversationId)) ?? []
   }
 
-  // Filter institutional documents visible to this student based on targeting
   const visibleInstitutionalDocs = (docsRes.data ?? []).filter((doc) =>
     isDocumentVisibleToStudent(doc, {
       department: student.department,
       semester: student.semester,
       section: student.section,
-    })
+    }),
   )
 
-  suggestions = generatePersonalizedSuggestions({
+  const suggestions = generatePersonalizedSuggestions({
     department: student.department,
     semester: student.semester,
     institutionalDocuments: visibleInstitutionalDocs,
@@ -82,8 +78,14 @@ export default async function StudentChatPage() {
 
   return (
     <div className="flex-1 flex flex-col h-full min-h-0 bg-gray-50 p-2 sm:p-4 md:p-6 overflow-hidden">
-      <div className="w-full max-w-4xl mx-auto flex-1 flex flex-col min-h-0">
-        <StudentChat initialMessages={initialMessages} suggestions={suggestions} />
+      <div className="w-full max-w-6xl mx-auto flex-1 flex flex-col min-h-0">
+        <StudentChat
+          initialConversations={conversations}
+          initialConversationId={activeConversationId}
+          initialMessages={initialMessages}
+          initialQuery={initialQuery}
+          suggestions={suggestions}
+        />
       </div>
     </div>
   )

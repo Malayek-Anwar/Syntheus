@@ -4,8 +4,14 @@ import {
   parseAiInstitutionalMetadata,
   parsePublishDocumentPayload,
   parseUpdateDocumentPayload,
+  parseUpdateDocumentBundlePayload,
 } from '@/lib/documents/validate-institutional-metadata'
 import { validatePdfUpload } from '@/lib/documents/validate-pdf-upload'
+import {
+  formatInstitutionalInputDate,
+  formatInstitutionalInputTime,
+  formatTimeInputValue,
+} from '@/utils/deadlines'
 import { buildMinimalPdfBuffer } from '../helpers/pdf-fixture'
 
 describe('chunkText', () => {
@@ -188,5 +194,152 @@ describe('institutional metadata and publish validation', () => {
 
     expect(cleared.description).toBe('Keep forever')
     expect(cleared.expires_at).toBeNull()
+  })
+
+  it('validates and normalizes full document bundle payloads and guards ID integrity', () => {
+    const docId = '11111111-1111-4111-8111-111111111111'
+    const evId = '22222222-2222-4222-8222-222222222222'
+    const ttId = '33333333-3333-4333-8333-333333333333'
+    const slotId = '44444444-4444-4444-8444-444444444444'
+
+    const valid = parseUpdateDocumentBundlePayload({
+      id: docId,
+      title: '  Updated Bundle Notice  ',
+      description: '  Synced description  ',
+      category: 'schedule',
+      tracks_completion: true,
+      target_departments: ['CSE'],
+      target_semesters: [5],
+      target_sections: ['a', ' A '],
+      expires_at: '2027-03-15',
+      events: [
+        {
+          id: evId,
+          title: '  Mid-Sem Exam  ',
+          description: '   ',
+          event_type: 'exam',
+          starts_at: '2027-02-20',
+          ends_at: null,
+          all_day: true,
+        },
+        {
+          id: null,
+          title: 'New Quiz',
+          event_type: 'class_event',
+          starts_at: '2027-02-25T09:30:00+05:30',
+          ends_at: '2027-02-25T10:30:00+05:30',
+          all_day: false,
+        },
+      ],
+      timetable: {
+        id: ttId,
+        name: '  CSE Sem 5  ',
+        valid_from: '2027-01-10',
+        valid_until: null,
+        entries: [
+          {
+            id: slotId,
+            day_of_week: 1,
+            start_time: '09:00',
+            end_time: '10:00',
+            subject: '  Operating Systems  ',
+            room: '   ',
+            instructor: '  Dr. Rao  ',
+          },
+        ],
+      },
+    })
+
+    expect(valid.target_sections).toEqual(['A'])
+    expect(valid.events).toHaveLength(2)
+    expect(valid.events[0]).toMatchObject({
+      id: evId,
+      title: 'Mid-Sem Exam',
+      description: null,
+      starts_at: '2027-02-19T18:30:00.000Z',
+    })
+    expect(valid.events[1].id).toBeNull()
+    expect(valid.timetable).toMatchObject({
+      id: ttId,
+      name: 'CSE Sem 5',
+      valid_until: null,
+    })
+    expect(valid.timetable?.entries[0]).toMatchObject({
+      id: slotId,
+      subject: 'Operating Systems',
+      room: null,
+      instructor: 'Dr. Rao',
+    })
+
+    // Empty events [] and timetable null are explicit deletion signals
+    const deletions = parseUpdateDocumentBundlePayload({
+      id: docId,
+      title: 'Cleared Schedule',
+      description: null,
+      category: 'notice',
+      tracks_completion: false,
+      target_departments: null,
+      target_semesters: null,
+      target_sections: null,
+      expires_at: null,
+      events: [],
+      timetable: null,
+    })
+    expect(deletions.events).toEqual([])
+    expect(deletions.timetable).toBeNull()
+
+    // Duplicate event IDs rejected
+    expect(() =>
+      parseUpdateDocumentBundlePayload({
+        id: docId,
+        title: 'Dup Event ID',
+        category: 'notice',
+        tracks_completion: false,
+        target_departments: null,
+        target_semesters: null,
+        target_sections: null,
+        events: [
+          { id: evId, title: 'One', event_type: 'exam', starts_at: '2027-02-20', all_day: true },
+          { id: evId, title: 'Two', event_type: 'exam', starts_at: '2027-02-21', all_day: true },
+        ],
+        timetable: null,
+      }),
+    ).toThrow('Duplicate academic event ID')
+
+    // Entry ID without owning timetable ID rejected
+    expect(() =>
+      parseUpdateDocumentBundlePayload({
+        id: docId,
+        title: 'Orphan Entry ID',
+        category: 'schedule',
+        tracks_completion: false,
+        target_departments: null,
+        target_semesters: null,
+        target_sections: null,
+        events: [],
+        timetable: {
+          id: null,
+          name: 'New TT',
+          valid_from: '2027-01-10',
+          entries: [
+            {
+              id: slotId,
+              day_of_week: 1,
+              start_time: '09:00',
+              end_time: '10:00',
+              subject: 'OS',
+            },
+          ],
+        },
+      }),
+    ).toThrow('Timetable slot IDs cannot be set')
+  })
+
+  it('formats institutional dates and times consistently in Asia/Kolkata', () => {
+    expect(formatInstitutionalInputDate('2027-02-14T18:30:00.000Z')).toBe('2027-02-15')
+    expect(formatInstitutionalInputTime('2027-02-14T18:30:00.000Z')).toBe('00:00')
+    expect(formatInstitutionalInputTime('2027-02-15T04:00:00.000Z')).toBe('09:30')
+    expect(formatTimeInputValue('09:15:00')).toBe('09:15')
+    expect(formatTimeInputValue('invalid')).toBe('')
   })
 })

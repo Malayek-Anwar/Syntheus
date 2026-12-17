@@ -66,6 +66,7 @@ describe('static security and integrity invariants', () => {
       path.join(SRC_ROOT, 'app', 'admin', 'actions.ts'),
       path.join(SRC_ROOT, 'app', 'admin', 'students', 'actions.ts'),
       path.join(SRC_ROOT, 'app', 'admin', 'page.tsx'),
+      path.join(SRC_ROOT, 'app', 'admin', 'completions', 'page.tsx'),
     ]
     for (const filePath of adminFiles) {
       expect(fs.readFileSync(filePath, 'utf8')).toContain('verifyAdminAction')

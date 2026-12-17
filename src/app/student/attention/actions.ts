@@ -3,6 +3,7 @@
 import { verifyStudentSession, verifyAdminAction } from '@/utils/auth'
 import { isDocumentVisibleToStudent } from '@/utils/audience'
 import { getErrorMessage } from '@/utils/errors'
+import { revalidatePath } from 'next/cache'
 
 export async function markDocumentCompleted(documentId: string): Promise<{ success: boolean; error?: string }> {
   try {
@@ -99,30 +100,65 @@ export async function markNoticeUnfinished(noticeId: string) {
   return unmarkDocumentCompleted(noticeId)
 }
 
-/**
- * Verifies a completion record (Admin/faculty action).
- */
-export async function verifyCompletion(completionId: string): Promise<{ success: boolean; error?: string }> {
+async function setCompletionVerificationState(
+  completionId: string,
+  verified: boolean,
+): Promise<{ success: boolean; error?: string }> {
   try {
+    const trimmedId = completionId?.trim()
+    if (!trimmedId) {
+      return { success: false, error: 'Completion ID is required' }
+    }
+
     const auth = await verifyAdminAction()
-    if (!auth.authorized || !auth.user) {
+    if (!auth.authorized || !auth.admin) {
       return { success: false, error: 'Admin privileges required' }
     }
 
-    const { error } = await auth.supabase
+    const nowIso = new Date().toISOString()
+    const { data: updated, error } = await auth.supabase
       .from('document_completions')
-      .update({
-        verified_by: auth.user.id,
-        verified_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', completionId)
+      .update(
+        verified
+          ? {
+              verified_by: auth.admin.id,
+              verified_at: nowIso,
+              updated_at: nowIso,
+            }
+          : {
+              verified_by: null,
+              verified_at: null,
+              updated_at: nowIso,
+            },
+      )
+      .eq('id', trimmedId)
+      .select('id')
+      .maybeSingle()
 
     if (error) return { success: false, error: error.message }
+    if (!updated) return { success: false, error: 'Completion record not found' }
+
+    revalidatePath('/admin/completions')
+    revalidatePath('/admin')
+    revalidatePath('/student/attention')
     return { success: true }
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) }
   }
+}
+
+/**
+ * Verifies a completion record (Admin/faculty action).
+ */
+export async function verifyCompletion(completionId: string): Promise<{ success: boolean; error?: string }> {
+  return setCompletionVerificationState(completionId, true)
+}
+
+/**
+ * Reverts verification on a completion record (Admin/faculty action).
+ */
+export async function unverifyCompletion(completionId: string): Promise<{ success: boolean; error?: string }> {
+  return setCompletionVerificationState(completionId, false)
 }
 
 export async function findAttentionDocument(query: string): Promise<{

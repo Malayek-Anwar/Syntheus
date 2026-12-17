@@ -91,7 +91,7 @@ export function AdminDocumentDirectory({ documents = [] }: AdminDocumentDirector
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-gray-900 tracking-tight">Institutional Document Directory</h2>
-          <p className="text-xs text-gray-500 mt-0.5">Manage lifecycle, categories, targeting, and completion settings.</p>
+          <p className="text-xs text-gray-500 mt-0.5">Manage lifecycle, categories, targeting, calendar events, and timetables.</p>
         </div>
 
         {/* Search */}

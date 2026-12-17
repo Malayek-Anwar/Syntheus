@@ -155,6 +155,71 @@ const update = z.object({
   expires_at: dateTime.nullable().optional(),
 })
 
+const bundleEvent = event.safeExtend({
+  id: z.string().uuid().nullable().optional(),
+})
+
+const bundleEntry = entry.safeExtend({
+  id: z.string().uuid().nullable().optional(),
+})
+
+const bundleTimetable = z.object({
+  id: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1).max(200),
+  valid_from: date,
+  valid_until: date.nullable().optional(),
+  entries: z.array(bundleEntry).min(1).max(500),
+}).superRefine((value, ctx) => {
+  if (value.valid_until && value.valid_until < value.valid_from) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['valid_until'],
+      message: 'Timetable end precedes start',
+    })
+  }
+  const seenIds = new Set<string>()
+  for (let i = 0; i < value.entries.length; i += 1) {
+    const slotId = value.entries[i].id
+    if (slotId) {
+      if (!value.id) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['entries', i, 'id'],
+          message: 'Timetable slot IDs cannot be set when creating or replacing a timetable header',
+        })
+      }
+      if (seenIds.has(slotId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['entries', i, 'id'],
+          message: 'Duplicate timetable slot ID in payload',
+        })
+      }
+      seenIds.add(slotId)
+    }
+  }
+})
+
+const updateBundle = update.extend({
+  events: z.array(bundleEvent).max(200).superRefine((items, ctx) => {
+    const seenIds = new Set<string>()
+    for (let i = 0; i < items.length; i += 1) {
+      const eventId = items[i].id
+      if (eventId) {
+        if (seenIds.has(eventId)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [i, 'id'],
+            message: 'Duplicate academic event ID in payload',
+          })
+        }
+        seenIds.add(eventId)
+      }
+    }
+  }),
+  timetable: bundleTimetable.nullable(),
+})
+
 function normalizeSectionsList(sections: string[] | null): string[] | null {
   if (!sections || sections.length === 0) return null
   const unique = Array.from(new Set(sections.map((section) => section.trim().toUpperCase()).filter(Boolean)))
@@ -233,6 +298,39 @@ export function parseUpdateDocumentPayload(input: unknown) {
     description: value.description?.trim() ? value.description.trim() : null,
     expires_at: value.expires_at
       ? normalizeExpiryDateTime(value.expires_at)
+      : null,
+  }
+}
+
+export function parseUpdateDocumentBundlePayload(input: unknown) {
+  const value = updateBundle.parse(input)
+
+  return {
+    ...value,
+    target_sections: normalizeSectionsList(value.target_sections),
+    description: value.description?.trim() ? value.description.trim() : null,
+    expires_at: value.expires_at
+      ? normalizeExpiryDateTime(value.expires_at)
+      : null,
+    events: value.events.map((ev) => ({
+      ...normalize(ev),
+      id: ev.id ?? null,
+      description: ev.description?.trim() ? ev.description.trim() : null,
+    })),
+    timetable: value.timetable
+      ? {
+          id: value.timetable.id ?? null,
+          name: value.timetable.name.trim(),
+          valid_from: value.timetable.valid_from,
+          valid_until: value.timetable.valid_until ?? null,
+          entries: value.timetable.entries.map((item) => ({
+            ...item,
+            id: item.id ?? null,
+            subject: item.subject.trim(),
+            room: item.room?.trim() ? item.room.trim() : null,
+            instructor: item.instructor?.trim() ? item.instructor.trim() : null,
+          })),
+        }
       : null,
   }
 }

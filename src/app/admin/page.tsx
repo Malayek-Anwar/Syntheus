@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { verifyAdminAction } from '@/utils/auth'
 import { redirect } from 'next/navigation'
 import { AdminUploadForm } from '@/components/AdminUploadForm'
@@ -13,8 +14,8 @@ export default async function AdminDashboard() {
 
   const { supabase } = auth
 
-  // Concurrently fetch documents and students
-  const [docsRes, studentsRes] = await Promise.all([
+  // Concurrently fetch documents, students, and completion records
+  const [docsRes, studentsRes, completionsRes] = await Promise.all([
     supabase
       .from('documents')
       .select('id, title, description, category, status, tracks_completion, target_departments, target_semesters, target_sections, expires_at, created_at')
@@ -23,17 +24,25 @@ export default async function AdminDashboard() {
       .from('students')
       .select('*')
       .order('created_at', { ascending: false }),
+    supabase
+      .from('document_completions')
+      .select('id, verified_at, verified_by'),
   ])
 
   const documents = docsRes.data ?? []
   const students = (studentsRes.data as Student[]) ?? []
+  const completions = completionsRes.data ?? []
   const now = new Date()
 
   let liveCount = 0
   let draftCount = 0
   let archivedCount = 0
+  let completionTrackingCount = 0
 
   for (const doc of documents) {
+    if (doc.tracks_completion) {
+      completionTrackingCount++
+    }
     if (doc.status === 'archived' || (doc.expires_at && new Date(doc.expires_at) <= now)) {
       archivedCount++
     } else if (doc.status === 'draft') {
@@ -44,6 +53,8 @@ export default async function AdminDashboard() {
   }
 
   const pendingStudentsCount = students.filter((s) => s.account_status === 'pending').length
+  const pendingCompletionsCount = completions.filter((c) => !c.verified_at && !c.verified_by).length
+  const verifiedCompletionsCount = completions.length - pendingCompletionsCount
 
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-5xl mx-auto space-y-8 sm:space-y-10 w-full">
@@ -55,7 +66,15 @@ export default async function AdminDashboard() {
             Publish institutional documents, extract structured events, and verify student registrations.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingCompletionsCount > 0 && (
+            <Link
+              href="/admin/completions"
+              className="inline-flex items-center text-xs font-bold text-[#176b61] bg-[#edf6f3] hover:bg-[#dceee9] px-3 py-1.5 rounded-full border border-[#cce5df] transition-colors"
+            >
+              📋 {pendingCompletionsCount} Completion Claims
+            </Link>
+          )}
           {pendingStudentsCount > 0 && (
             <span className="inline-flex items-center text-xs font-bold text-amber-800 bg-amber-50 px-3 py-1.5 rounded-full border border-amber-300">
               ⏳ {pendingStudentsCount} Pending Approvals
@@ -92,6 +111,28 @@ export default async function AdminDashboard() {
           <p className="text-3xl font-extrabold text-slate-700 tracking-tight">{archivedCount}</p>
           <p className="text-[11px] text-slate-400">Historical records</p>
         </div>
+      </section>
+
+      {/* Completion Verification Summary Link */}
+      <section className="rounded-xl border border-[#cce5df] bg-[#f4faf8] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <span>✅</span>
+            <span>Completion Verification Queue</span>
+          </h2>
+          <p className="text-xs text-slate-600">
+            <strong className="text-amber-700">{pendingCompletionsCount} pending</strong> ·{' '}
+            <strong className="text-[#176b61]">{verifiedCompletionsCount} verified</strong> across{' '}
+            {completionTrackingCount} tracked {completionTrackingCount === 1 ? 'circular' : 'circulars'}
+          </p>
+        </div>
+        <Link
+          href="/admin/completions"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#176b61] hover:bg-[#12564f] text-white text-xs font-semibold rounded-full shadow-2xs transition-colors flex-shrink-0"
+        >
+          <span>Review Completions</span>
+          <span>→</span>
+        </Link>
       </section>
 
       {/* 1. Student Verification Section */}
